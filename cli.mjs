@@ -75,7 +75,10 @@ const USAGE = `browserbear: let agents use your real Chrome profiles
                                                 hidden, and says so on stderr, until show
   browserbear handoff <tab|url>                 before asking the user to do something in a tab (sign in,
                                                 pay, approve): brings the tab's window to the front, in their own
-                                                Chrome or the agents' browser. A URL finds the agent tab on that page.
+                                                Chrome. A URL finds the agent tab on that page. Refused for a tab in
+                                                the agents' browser, as they do their part in their own Chrome: open
+                                                the page in the main profile and hand that over. --agent-browser
+                                                overrides it, only if they asked to use that browser
   browserbear handoff <tab|url> --wait [--until-url <glob>] [--until-text <text>] [--timeout <seconds>]
                                                 the same, then waits until they've finished and prints where the
                                                 tab ended up, so they needn't reply "done". Run it as a background
@@ -120,7 +123,8 @@ If the main one isn't connected, BrowserBear opens it for you. It won't open any
 sign-in, open it in the main profile and hand it over (handoff --wait). Only when that login truly can't
 work there (Convex's Slack, which Okta signs out of the personal profile), add --open-profile to open
 that profile's window, and say why in your reply. --profile agent is the agents' own browser (Helium, else
-Chrome), with its own sign-ins, started when first asked for; fill only works there.
+Chrome), with its own sign-ins, started when first asked for; fill only works there. It's for looking things
+up. A job that needs a sign-in, or a step from the user, goes in the main profile from the start.
 
 A flag's value goes after it or after =: --profile Work, --profile=Work. After a lone --, everything is
 text, flags too: browserbear type 12 e3 -- --not-a-flag`;
@@ -173,8 +177,8 @@ const thread = process.env.THREADBEAR_THREAD_ID || undefined;
 // watching after an agent's killed this. Nothing here touches the debugger:
 // attaching one while you type a password would put up Chrome's debugging bar
 // and clear your password manager's menu (see cdp in extension/background.js).
-async function handoffAndWait({ tab, untilUrl, untilText, timeoutS }) {
-  const { tabId, message } = await request({ id: 1, cmd: 'handoff', args: { tab, wait: true }, thread });
+async function handoffAndWait({ tab, agentBrowser, untilUrl, untilText, timeoutS }) {
+  const { tabId, message } = await request({ id: 1, cmd: 'handoff', args: { tab, wait: true, agentBrowser }, thread });
   console.log(message);
   const start = Date.now();
   const watch = createHandoffWatch({ untilUrl, untilText, start });
@@ -314,7 +318,7 @@ if (cmd === 'main-profile') {
     if (cmd === 'handoff' && (flags.wait || flags['until-url'] !== undefined || flags['until-text'] !== undefined)) {
       const timeoutS = flags.timeout === undefined ? DEFAULT_WAIT_S : Number(flags.timeout);
       if (!(timeoutS > 0)) throw new Error(`--timeout takes a number of seconds, not ${flags.timeout}`);
-      process.exitCode = await handoffAndWait({ tab: args.tab, untilUrl: flags['until-url'], untilText: flags['until-text'], timeoutS });
+      process.exitCode = await handoffAndWait({ tab: args.tab, agentBrowser: args.agentBrowser, untilUrl: flags['until-url'], untilText: flags['until-text'], timeoutS });
     } else {
       // Which Threadbear thread is asking, so the tabs it uses carry its name
       // (service/marks.mjs). Unset outside Threadbear: the tab says "agent".

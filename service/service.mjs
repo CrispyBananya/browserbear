@@ -193,6 +193,28 @@ function mainLabel(main, known) {
   const name = menuNameOf(main);
   return name ? `${name} (${main})` : main;
 }
+// The user's own Chrome, for a step only they can do: the main profile's name
+// when it's connected, or has been (closed for now, `open` opens it). Null when
+// agents have only their own browser: agent-only, or no extension in the main
+// profile. Being sent into Helium to do things confused Mike (28 Dec 2026).
+function ownChrome() {
+  if (agentOnlyOn()) return null;
+  const main = mainProfile();
+  const connected = [...profiles.values()].some((p) => p.instance !== AGENT_INSTANCE && isCalled(p, main.toLowerCase()));
+  if (connected && seen.main !== main) {
+    seen.main = main;
+    saveSeen();
+  }
+  return connected || seen.main === main ? main : null;
+}
+function notInAgentBrowser(tabId, url, main) {
+  return new Error(
+    `tab ${tabId} is in the agents' browser, and the user does their part in their own Chrome, never there: being sent to a second browser confuses them. ` +
+      `Open the page there instead: browserbear open "${url}" --profile "${main}" (if that address is a sign-in step, open the page the job needs). They may be signed in already; ` +
+      `if it still needs them, browserbear handoff <the new tab> --wait. Carry on with the job in that tab, as the two browsers don't share sign-ins, and close this one. ` +
+      `Only if the user asked to do this in the agents' browser, or their Chrome can't be reached, add --agent-browser.`,
+  );
+}
 function notMain(want, main, known) {
   return new Error(
     `"${want}" has no Chrome window open, and BrowserBear won't open one for it: the user keeps just one Chrome profile open, ${mainLabel(main, known)}, ` +
@@ -483,10 +505,10 @@ const SEEN_MAX = 300;
 const SEEN_DAYS_MS = 2 * 24 * 3600_000;
 const seen = (() => {
   try {
-    const { tabs, drops, starts = [], taken = [] } = JSON.parse(fs.readFileSync(SEEN, 'utf8'));
-    return { tabs: new Map(tabs), drops: new Map(drops), starts: new Map(starts), taken: new Map(taken) };
+    const { tabs, drops, starts = [], taken = [], main = null } = JSON.parse(fs.readFileSync(SEEN, 'utf8'));
+    return { tabs: new Map(tabs), drops: new Map(drops), starts: new Map(starts), taken: new Map(taken), main };
   } catch {
-    return { tabs: new Map(), drops: new Map(), starts: new Map(), taken: new Map() };
+    return { tabs: new Map(), drops: new Map(), starts: new Map(), taken: new Map(), main: null };
   }
 })();
 let seenTimer = null;
@@ -509,7 +531,7 @@ function writeSeen() {
   // Two days is plenty to explain a tab that went; older ones are dropped.
   const tabs = [...seen.tabs].filter(([, v]) => Date.now() - v.at < SEEN_DAYS_MS).sort((a, b) => a[1].at - b[1].at).slice(-SEEN_MAX);
   seen.tabs = new Map(tabs);
-  try { fs.writeFileSync(SEEN, JSON.stringify({ tabs, drops: [...seen.drops], starts: [...seen.starts], taken: [...seen.taken].filter(([id]) => claimed.has(id) || handed.has(id)) }), { mode: 0o600 }); } catch (e) { log('cannot save seen tabs:', e.message); }
+  try { fs.writeFileSync(SEEN, JSON.stringify({ tabs, drops: [...seen.drops], starts: [...seen.starts], taken: [...seen.taken].filter(([id]) => claimed.has(id) || handed.has(id)), main: seen.main }), { mode: 0o600 }); } catch (e) { log('cannot save seen tabs:', e.message); }
 }
 // Only the page's address, not its query or fragment, where reset links and
 // sign-in redirects carry their tokens: this outlives the tab, on disk.
@@ -3115,6 +3137,8 @@ const SIGN_IN = `!!document.querySelector('input[type=password]') || /(log|sign)
 async function handoffHint(tabId) {
   if (!bearTabs.has(tabId)) return '';
   const signIn = await evaluate(tabId, SIGN_IN).catch(() => false);
+  const main = signIn && tabOwner.get(tabId) === AGENT_INSTANCE && ownChrome();
+  if (main) return `\n(this looks like a sign-in page. The user doesn't sign in here, in the agents' browser: open the page with --profile "${main}", their own Chrome, where they may be signed in already)`;
   return signIn
     ? `\n(this looks like a sign-in page, in a window the user may not be looking at. If they have to sign in: browserbear handoff ${tabId} --wait)`
     : '';
@@ -3135,20 +3159,21 @@ const page = (url) => {
 // where it is now, or where an agent sent it, since a sign-in redirect
 // leaves it somewhere else (Qantas bookings -> its login page, 30 Oct).
 // Only exact pages: the same site would find an unrelated GitHub tab for a
-// link to a PR.
-async function agentTabFor(url) {
+// link to a PR. ownOnly: not one in the agents' browser (a link the user
+// clicked opens in their own Chrome instead).
+async function agentTabFor(url, ownOnly = false) {
   const want = page(url);
   if (!want) throw new Error(`not a tab id or a URL: ${url}`);
   // Where agents sent tabs is known here, so that's checked without asking
   // Chrome: listing every profile's tabs can take seconds while their
   // extensions wake, and Threadbear is waiting to open the link.
   const only = agentOnlyOn();
-  for (const [tabId, pages] of sentTo) if (pages.has(want) && profiles.has(tabOwner.get(tabId)) && (!only || tabOwner.get(tabId) === AGENT_INSTANCE)) return tabId;
+  for (const [tabId, pages] of sentTo) if (pages.has(want) && profiles.has(tabOwner.get(tabId)) && (!only || tabOwner.get(tabId) === AGENT_INSTANCE) && !(ownOnly && tabOwner.get(tabId) === AGENT_INSTANCE)) return tabId;
   const lists = await Promise.all(
-    [...profiles.values()].filter((p) => !only || p.instance === AGENT_INSTANCE).map((p) => call(p, 'tabs').then((tabs) => tabs.map((t) => remember(p.instance, t)), () => [])),
+    [...profiles.values()].filter((p) => (!only || p.instance === AGENT_INSTANCE) && !(ownOnly && p.instance === AGENT_INSTANCE)).map((p) => call(p, 'tabs').then((tabs) => tabs.map((t) => remember(p.instance, t)), () => [])),
   );
   const hit = lists.flat().find((t) => (t.agent || bearTabs.has(t.tabId)) && page(t.url) === want);
-  if (!hit) throw new Error(`no agent tab is open on ${url}`);
+  if (!hit) throw new Error(`no agent tab is open on ${url}${ownOnly ? " in the user's own Chrome" : ''}`);
   return hit.tabId;
 }
 
@@ -3719,21 +3744,29 @@ const commands = {
   async show({ tab }) {
     await call(await ownerOf(tab), 'show', { tabId: tab });
     if (!bearTabs.has(tab)) return `tab ${tab} is at the front of its window`;
+    const main = tabOwner.get(tab) === AGENT_INSTANCE && ownChrome();
+    if (main) return `tab ${tab} is in the agents' browser, which the user doesn't work in. To have them do something, open the page with --profile "${main}" and hand that tab over`;
     return `tab ${tab} is at the front of BrowserBear's window, which the user may not be looking at. To have them do something in it: browserbear handoff ${tab} --wait`;
   },
 
   // Gives a tab to the user: its real window comes to the front, in their own
-  // Chrome or in the agents' browser (Helium). Given a URL rather than an id, it finds the agent tab already on that
+  // Chrome. One in the agents' browser is refused when they have a Chrome to do
+  // it in, unless the agent passes --agent-browser (ownChrome). Given a URL rather than an id, it finds the agent tab already on that
   // page (Threadbear does this for the link buttons on an agent's asks, so
   // you don't get a second tab of the same page).
   // With `wait` the CLI goes on to watch it, through handoffLook.
-  async handoff({ tab, thread, wait }) {
-    const tabId = typeof tab === 'number' ? tab : await agentTabFor(tab);
+  async handoff({ tab, thread, wait, agentBrowser }) {
+    const own = agentBrowser ? null : ownChrome();
+    const tabId = typeof tab === 'number' ? tab : await agentTabFor(tab, !!own);
     const p = await ownerOf(tabId);
+    if (own && p.instance === AGENT_INSTANCE) {
+      const at = await call(p, 'tabs').then((tabs) => tabs.find((t) => t.tabId === tabId)?.url, () => null);
+      throw notInAgentBrowser(tabId, at || '<the page>', own);
+    }
     // Before it's marked: a handoff or claim left from before a restart would
     // otherwise look as fresh as this one. A link's tab found by an agent
     // having sent it there is looked for again: that was before the restart.
-    if ((await sinceRestart(p, tabId)) && typeof tab === 'string') return commands.handoff({ tab, thread, wait });
+    if ((await sinceRestart(p, tabId)) && typeof tab === 'string') return commands.handoff({ tab, thread, wait, agentBrowser });
     took(tabId, p.instance);
     panel.remember(tabId, thread, p.instance);
     // Two at once on one tab share this: put back as it was before the first,
@@ -3764,7 +3797,7 @@ const commands = {
       throw e;
     });
     if (t && --out.n === 0 && handoffsOut.get(tabId) === out) handoffsOut.delete(tabId);
-    if (!t) return commands.handoff({ tab, thread, wait });
+    if (!t) return commands.handoff({ tab, thread, wait, agentBrowser });
     panel.handedOff(tabId, p.instance);
     // The extension detached from it, which ended focus emulation there too.
     emulated.delete(tabId);
@@ -4293,6 +4326,7 @@ const server = net.createServer((conn) => {
         profile.calls = old?.conn === conn ? old.calls : createCalls({ write: (m) => conn.write(line(m)), label: () => describe(profiles.get(p.instance) ?? p), nextId: () => nextId++, makeError: hostError });
         profiles.set(msg.instance, profile);
         log('hello from', describe(profile), msg.version);
+        ownChrome(); // notes the main profile, for when its window is closed
         const rivals = rivalCopies(profile);
         if (rivals.length) log(`another copy of BrowserBear named the same: ${copyLine(profile)} and ${rivals.map(copyLine).join(', ')}; while one is debugging a tab Chrome cuts the others off`);
         findTwins(profile).catch((e) => log('cannot compare twins:', e.message));

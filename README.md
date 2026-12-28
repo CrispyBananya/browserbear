@@ -154,9 +154,16 @@ It's [Helium](https://helium.computer) if it's installed, else Google Chrome
 It stands in for the extension, so every command above works there.
 
 Each page gets a real window of its own, opened behind your windows without taking the
-focus. Agents keep working in it while it's covered. `handoff` brings the page's window
-to the front for you, with any of the browser's own sheets (a passkey, a permission).
-You sign in once per account, there, and those sign-ins stay in that folder.
+focus. Agents keep working in it while it's covered.
+
+You're never sent there to do something if you have BrowserBear in your main profile
+(`browserbear main-profile`), as being handed a page in a second browser is confusing.
+`handoff` refuses a page in the agents' browser and tells the agent to open it in your own
+Chrome, where you may be signed in already, and a link you click in Threadbear opens there
+too. `--agent-browser` overrides that, for when you ask for it. Without BrowserBear in your
+main profile, or with `agent-only` on, `handoff` brings the agents' window to the front,
+with any of the browser's own sheets (a passkey, a permission): you sign in once per
+account, there, and those sign-ins stay in that folder.
 Threadbear's Browser panel lists a thread's pages with a still of each, and its Show
 window button brings one forward.
 
@@ -190,7 +197,7 @@ query) and titles of agents' tabs are kept for two days in `seen-tabs.json`, and
 agents' browser lists its open pages in `agent/tabs.json`.
 Stills stay in memory.
 
-`browserbear handoff <tab>` on a page in the agents' browser also asks Threadbear to
+`browserbear handoff <tab>` on a page in the agents' browser (when it's allowed, above) also asks Threadbear to
 show the thread's Browser panel (without switching the thread you're on), as that
 browser has no pill in the page; the panel's Done button finishes `handoff --wait`.
 

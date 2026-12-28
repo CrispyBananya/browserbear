@@ -76,11 +76,12 @@ export function argsFor(cmd, pos, flags) {
       return { tab: a, item: flags.item, submit: !!flags.submit };
     case 'read':
     case 'show':
-    case 'focus':
-    case 'handoff':
     case 'close':
     case 'release':
       return { tab: a };
+    case 'focus':
+    case 'handoff':
+      return { tab: a, agentBrowser: !!flags['agent-browser'] };
     case 'shot':
       return { tab: a, file: b && path.resolve(b) };
     case 'eval':

@@ -4,7 +4,7 @@ import { check, gen } from './prop.mjs';
 import { parse, argsFor, flagError } from '../service/cli-args.mjs';
 
 const VALUE = ['profile', 'until-url', 'until-text', 'timeout', 'item', 'to', 'css', 'text', 'nth', 'reveal'];
-const BOOL = ['full', 'submit', 'replace', 'script', 'wait', 'id', 'user-tab'];
+const BOOL = ['full', 'submit', 'replace', 'script', 'wait', 'id', 'user-tab', 'agent-browser'];
 const word = gen.string({ chars: 'ab -=é/*.1', max: 8 });
 const plain = gen.map(word, (w) => (w.startsWith('--') ? `x${w}` : w));
 const COMMANDS = ['profiles', 'tabs', 'open', 'claim', 'snap', 'click', 'hover', 'type', 'key', 'goto', 'read', 'shot', 'eval', 'upload', 'download', 'secret', 'dialog', 'show', 'handoff', 'close', 'release', 'reload', 'status', 'fill', 'focus', 'cdp', 'nope'];

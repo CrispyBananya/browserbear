@@ -79,6 +79,49 @@ test("handoff in the agents' browser brings its window forward and shows the pan
   assert.deepEqual(b.requests(), [['show-panel', 'thread-one', 'browser', '--json']]);
 });
 
+// 28 Dec 2026: agents kept sending Mike into Helium to do things.
+test("with BrowserBear in the user's main profile, nothing in the agents' browser is handed to them", async t => {
+  const b = await setup(t, { agents: true });
+  await b.browserbear('main-profile', 'me@example.com');
+  const refused = /agents' browser.*their own Chrome.*open "https:\/\/example\.com\/check" --profile "me@example\.com".*--agent-browser/s;
+  await assert.rejects(b.browserbear('handoff', '8'), refused);
+  await assert.rejects(b.browserbear('handoff', '8', '--wait', '--timeout', '5'), refused);
+  await assert.rejects(b.browserbear('focus', '8'), refused);
+  assert.equal(b.calls.handoff, 0);
+  assert.deepEqual(b.requests(), []);
+  assert.equal((await b.rpc('panelState')).tabs[0].handoffs, 0);
+  // The user's own Show window button still works.
+  await b.rpc('panelShow', { tab: 8, profile: 'agent-chrome' });
+  assert.equal(b.calls.focus, 1);
+  // Asked for by the user.
+  assert.match(await b.browserbear('handoff', '8', '--agent-browser'), /in front of the user, in its own window in the agents' browser/);
+  assert.equal(b.calls.handoff, 1);
+});
+
+test("a clicked link skips the agents' browser, so it opens in the user's Chrome", async t => {
+  const b = await setup(t, { agents: true });
+  await b.browserbear('main-profile', 'me@example.com');
+  b.tab.agent = b.tab.bear = false; // the same fake answers for both browsers
+  await assert.rejects(b.rpc('handoff', { tab: 'https://example.com/check' }), /no agent tab is open on .* in the user's own Chrome/);
+  assert.equal(b.calls.handoff, 0);
+});
+
+test("the main profile is remembered when its Chrome is closed; agent-only still uses the agents' browser", async t => {
+  const b = await setup(t, { agents: true });
+  await b.browserbear('main-profile', 'gone@example.com');
+  // Never connected: a stranger without the extension there is handed the agents' window.
+  assert.match(await b.browserbear('handoff', '8'), /agents' browser \(Helium\)/);
+  await b.browserbear('main-profile', 'me@example.com');
+  await assert.rejects(b.browserbear('handoff', '8'), /their own Chrome/);
+  const seen = () => {
+    try { return JSON.parse(fs.readFileSync(path.join(b.home, 'seen-tabs.json'), 'utf8')).main; } catch { return null; } // written a second later
+  };
+  for (let i = 0; i < 60 && seen() !== 'me@example.com'; i++) await new Promise(r => setTimeout(r, 50));
+  assert.equal(seen(), 'me@example.com');
+  await b.browserbear('agent-only', 'on');
+  assert.match(await b.browserbear('handoff', '8'), /agents' browser \(Helium\)/);
+});
+
 test("a handoff wait in the agents' browser completes on the panel's Done", async t => {
   const b = await setup(t, { agents: true });
   const waiting = b.browserbear('handoff', '8', '--wait', '--timeout', '20');
