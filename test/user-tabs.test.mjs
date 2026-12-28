@@ -7,10 +7,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { startBear, root } from './harness.mjs';
+import { noUserChrome, root, startBear } from './harness.mjs';
 import { encodeNative, nativeReader } from '../service/wire.mjs';
 
-test("close, goto and the like refuse the user's own tabs; looking doesn't mark them", async (t) => {
+test("close, goto and the like refuse the user's own tabs; looking doesn't mark them", { skip: noUserChrome }, async (t) => {
   const closed = [];
   const marked = [];
   const sentCdp = [];
@@ -115,7 +115,7 @@ test("close, goto and the like refuse the user's own tabs; looking doesn't mark 
 // through its job (an extension reload had made the extension forget its own
 // window), and every refusal said no agent had ever opened it. However a tab
 // leaves BrowserBear's window without a handoff, the refusal says what happened.
-test("a tab an agent opened that has left BrowserBear's window says so when refused", async (t) => {
+test("a tab an agent opened that has left BrowserBear's window says so when refused", { skip: noUserChrome }, async (t) => {
   let inBearWindow = true;
   const { browserbear } = await startBear(t, ({ op, args }) => {
     const tab = { tabId: 20, url: 'https://dashboard.example/usage', title: 'Usage', active: true, agent: inBearWindow, bear: inBearWindow };
@@ -139,7 +139,7 @@ test("a tab an agent opened that has left BrowserBear's window says so when refu
 // The refusals say `browserbear claim <id>`, but an id also matched any tab
 // whose address or title had those digits in it (an issue number, an order),
 // and the answer was "several tabs match; pick one by id", every time.
-test('claim by id takes that tab even when another tab mentions the number', async (t) => {
+test('claim by id takes that tab even when another tab mentions the number', { skip: noUserChrome }, async (t) => {
   const { browserbear } = await startBear(t, ({ op }) => {
     if (op === 'tabs') {
       return [
@@ -158,7 +158,7 @@ test('claim by id takes that tab even when another tab mentions the number', asy
   await assert.rejects(browserbear('claim', ' '), (e) => (assert.match(e.stderr, /claim needs/), true));
 });
 
-test('claim by an id two profiles share asks for the profile', async (t) => {
+test('claim by an id two profiles share asks for the profile', { skip: noUserChrome }, async (t) => {
   const { browserbear, env } = await startBear(t, ({ op }) => {
     if (op === 'tabs') return [
       { tabId: 6, url: 'https://news.example/', title: 'News', active: true, agent: false, bear: false },
@@ -202,7 +202,7 @@ function addHost(t, env, hello, onOp) {
 // A tab handed over that stays in BrowserBear's window (a popup, or a profile
 // with no other window) is only the user's by the service's own record. A
 // plain `tabs` while its profile was away forgot that, and it was closable.
-test("a handoff in a profile that's away isn't forgotten by tabs", async (t) => {
+test("a handoff in a profile that's away isn't forgotten by tabs", { skip: noUserChrome }, async (t) => {
   const closed = [];
   const bear = await startBear(t, ({ op }) => (op === 'tabs' ? [] : true));
   const tab = { tabId: 30, url: 'https://accounts.example/', title: 'Sign in', active: true, agent: true, bear: true };

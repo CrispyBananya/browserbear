@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startBear } from './harness.mjs';
+import { noUserChrome, startBear } from './harness.mjs';
 
-test('CLI -> service -> host -> fake extension and back', async (t) => {
+test('CLI -> service -> host -> fake extension and back', { skip: noUserChrome }, async (t) => {
   const cdpCalls = [];
   const handedOff = [];
   let topNode = 99; // what DOM.getNodeForLocation says is at the click point

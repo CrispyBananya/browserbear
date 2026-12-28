@@ -20,7 +20,7 @@ async function site(t) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-test("windows() lists the user's windows and tabs with icons, not BrowserBear's own", { skip: !CFT }, async (t) => {
+test("windows() lists the user's windows and tabs with icons, not BrowserBear's own", { skip: !CFT && 'no Chrome for Testing' }, async (t) => {
   const inWorker = await extensionInChrome(t);
   const origin = await site(t);
   const result = await inWorker(`(async () => {
@@ -61,7 +61,7 @@ test("windows() lists the user's windows and tabs with icons, not BrowserBear's 
   for (const x of result.listed.windows) assert.ok(x.focusedAt === null || typeof x.focusedAt === 'number');
 });
 
-test('openInWindow() opens a web link as the front tab of the window picked, and nothing else', { skip: !CFT }, async (t) => {
+test('openInWindow() opens a web link as the front tab of the window picked, and nothing else', { skip: !CFT && 'no Chrome for Testing' }, async (t) => {
   const inWorker = await extensionInChrome(t);
   const origin = await site(t);
   const result = await inWorker(`(async () => {

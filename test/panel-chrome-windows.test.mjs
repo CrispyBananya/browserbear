@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import net from 'node:net';
 import path from 'node:path';
-import { startBear } from './harness.mjs';
+import { noUser, startBear } from './harness.mjs';
 import { line, lineReader } from '../service/wire.mjs';
 
 const GLOBE = 'data:image/png;base64,Z2xvYmU=';
@@ -68,7 +68,7 @@ async function setup(t) {
   return { ...bear, rpc, asked, menuAsks };
 }
 
-test("lists the user's Chrome windows by profile, last focused first, once per profile", async (t) => {
+test("lists the user's Chrome windows by profile, last focused first, once per profile", { skip: noUser }, async (t) => {
   const b = await setup(t);
   const started = performance.now();
   const result = await b.rpc('panelChromeWindows');
@@ -81,7 +81,7 @@ test("lists the user's Chrome windows by profile, last focused first, once per p
   assert.ok(!b.asked.some(([who, op]) => who === 'agent-chrome' && op === 'windows'), "the agents' browser isn't asked");
 });
 
-test("a profile with no name gets one from Chrome's Profiles menu, asked once a minute at most", async (t) => {
+test("a profile with no name gets one from Chrome's Profiles menu, asked once a minute at most", { skip: noUser }, async (t) => {
   const b = await setup(t);
   let other;
   for (let i = 0; i < 100; i++) {
@@ -93,7 +93,7 @@ test("a profile with no name gets one from Chrome's Profiles menu, asked once a 
   assert.equal(b.menuAsks(), 1);
 });
 
-test('opens a link in the window picked, and only an http(s) link in a connected profile of the user', async (t) => {
+test('opens a link in the window picked, and only an http(s) link in a connected profile of the user', { skip: noUser }, async (t) => {
   const b = await setup(t);
   // Agent-only mode keeps agents out of the user's Chrome, not Threadbear's menu.
   fs.writeFileSync(path.join(b.home, 'agent-only'), '');

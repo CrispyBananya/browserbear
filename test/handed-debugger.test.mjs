@@ -10,9 +10,9 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { execFile } from 'node:child_process';
-import { startBear, root } from './harness.mjs';
+import { noUserChrome, root, startBear } from './harness.mjs';
 
-test('frames are kept in handed tabs, release detaches, and looking at a handed tab says so', async (t) => {
+test('frames are kept in handed tabs, release detaches, and looking at a handed tab says so', { skip: noUserChrome }, async (t) => {
   const cdp = [];
   const detached = [];
   let clearOnce = false;

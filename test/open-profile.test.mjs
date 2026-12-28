@@ -8,7 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { startBear } from './harness.mjs';
+import { noUserChrome, startBear } from './harness.mjs';
 
 const NO_LOCAL_STATE = '/nonexistent/Local State';
 const MENU = 'Michael|Michael (convex.dev)=mike@convex.dev|Mike (gangbusters.io)=mike@gangbusters.io|Ghost (nobear.dev)';
@@ -32,7 +32,7 @@ async function bear(t, env = {}, { main = 'main@example.com' } = {}) {
   return { ...bear, calls };
 }
 
-test('a profile asked for by email is opened with --profile-email', async (t) => {
+test('a profile asked for by email is opened with --profile-email', { skip: noUserChrome }, async (t) => {
   const { browserbear, calls } = await bear(t);
   assert.match(await browserbear('tabs', '--profile', 'mike@convex.dev', '--open-profile'), /Michael \(convex\.dev\) \(mike@convex\.dev\):/);
   assert.deepEqual(calls(), ['email mike@convex.dev']);
@@ -41,7 +41,7 @@ test('a profile asked for by email is opened with --profile-email', async (t) =>
   assert.deepEqual(calls(), ['email mike@convex.dev']);
 });
 
-test("a profile asked for by its menu name is opened from Chrome's Profiles menu", async (t) => {
+test("a profile asked for by its menu name is opened from Chrome's Profiles menu", { skip: noUserChrome }, async (t) => {
   const { browserbear, calls } = await bear(t);
   assert.match(await browserbear('tabs', '--profile', 'Mike (gangbusters.io)', '--open-profile'), /Mike \(gangbusters\.io\) \(mike@gangbusters\.io\):/);
   assert.deepEqual(calls(), ['click Mike (gangbusters.io)']);
@@ -50,13 +50,13 @@ test("a profile asked for by its menu name is opened from Chrome's Profiles menu
   assert.deepEqual(calls(), ['click Mike (gangbusters.io)']);
 });
 
-test('a connected profile is found by its menu name without opening anything', async (t) => {
+test('a connected profile is found by its menu name without opening anything', { skip: noUserChrome }, async (t) => {
   const { browserbear, calls } = await bear(t, { FAKE_MENU: `${MENU}|Me (example.com)` });
   assert.match(await browserbear('tabs', '--profile', 'Me (example.com)'), /Me \(example\.com\) \(me@example\.com\):/);
   assert.deepEqual(calls(), []);
 });
 
-test("profiles lists the menu's profiles that aren't connected", async (t) => {
+test("profiles lists the menu's profiles that aren't connected", { skip: noUserChrome }, async (t) => {
   const { browserbear } = await bear(t);
   const out = await browserbear('profiles');
   assert.match(out, /● Michael \(me@example\.com\)/);
@@ -66,7 +66,7 @@ test("profiles lists the menu's profiles that aren't connected", async (t) => {
   assert.match(out, /The main profile, main@example\.com, is the one the user keeps open/);
 });
 
-test("another profile isn't opened unless asked with --open-profile; the main one, or one that's connected, is", async (t) => {
+test("another profile isn't opened unless asked with --open-profile; the main one, or one that's connected, is", { skip: noUserChrome }, async (t) => {
   const { browserbear, calls } = await bear(t);
   const stderr = (p) => p.then(() => assert.fail('expected an error'), (e) => e.stderr);
   // Not the main profile (main@example.com), so nothing opens.
@@ -93,7 +93,7 @@ test("another profile isn't opened unless asked with --open-profile; the main on
   await assert.rejects(browserbear('tabs', '--profile', 'who@nowhere.dev'), /signed in as who@nowhere\.dev, but nothing new connected/);
 });
 
-test('when it can\'t be opened, the error says how to open it', async (t) => {
+test('when it can\'t be opened, the error says how to open it', { skip: noUserChrome }, async (t) => {
   const { browserbear, calls } = await bear(t);
   // In the menu, but BrowserBear isn't installed there: nothing connects.
   await assert.rejects(browserbear('tabs', '--profile', 'Ghost (nobear.dev)', '--open-profile'), /didn't connect in 3s.*computercub menu "Google Chrome" "Profiles > Ghost \(nobear\.dev\)"/);
@@ -108,7 +108,7 @@ test('when it can\'t be opened, the error says how to open it', async (t) => {
   await assert.rejects(browserbear('tabs', '--profile', 'who@nowhere.dev', '--open-profile'), /signed in as who@nowhere\.dev, but nothing new connected.*--profile-email=who@nowhere\.dev/);
 });
 
-test("without the menu (no Accessibility), an email still opens and a name says what to do", async (t) => {
+test("without the menu (no Accessibility), an email still opens and a name says what to do", { skip: noUserChrome }, async (t) => {
   const { browserbear, calls } = await bear(t, { FAKE_CTL_FAIL: 'execution error: osascript is not allowed assistive access. (-1719)' });
   await assert.rejects(browserbear('tabs', '--profile', 'Michael (convex.dev)'), /couldn't read Chrome's Profiles menu \(macOS won't let BrowserBear use Chrome's menus.*--profile-email=<its email>.*use the email/);
   assert.match(await browserbear('tabs', '--profile', 'mike@convex.dev', '--open-profile'), /mike@convex\.dev:/);
@@ -118,7 +118,7 @@ test("without the menu (no Accessibility), an email still opens and a name says 
 
 // James interview, 3 Nov: Chrome's list unreadable, so the Gmail profile had no
 // name, and "Michael" matched part of "Michael (convex.dev)".
-test('a name never finds a profile whose name merely contains it', async (t) => {
+test('a name never finds a profile whose name merely contains it', { skip: noUserChrome }, async (t) => {
   const { browserbear, calls } = await bear(t, { FAKE_MENU: 'Michael|Michael (convex.dev)=mike@convex.dev|Michael (cannstudios.com)' });
   await browserbear('tabs', '--profile', 'mike@convex.dev', '--open-profile'); // connects, and learns its name
   // The whole name finds the one it names, and open says which it used.
@@ -132,7 +132,7 @@ test('a name never finds a profile whose name merely contains it', async (t) => 
   assert.deepEqual(calls(), ['email mike@convex.dev']);
 });
 
-test("a name it can't place is an error, not whichever profile contains it", async (t) => {
+test("a name it can't place is an error, not whichever profile contains it", { skip: noUserChrome }, async (t) => {
   // Two names without brackets, so the menu can't say which is me@example.com.
   const { browserbear, calls } = await bear(t, { FAKE_MENU: 'Michael|Family|Michael (convex.dev)=mike@convex.dev', BROWSERBEAR_OPEN_WAIT_MS: '500' });
   await browserbear('tabs', '--profile', 'mike@convex.dev', '--open-profile');
@@ -140,13 +140,13 @@ test("a name it can't place is an error, not whichever profile contains it", asy
   assert.ok(calls().includes('click Michael'));
 });
 
-test("a name that's only part of a connected profile's name gets the candidates", async (t) => {
+test("a name that's only part of a connected profile's name gets the candidates", { skip: noUserChrome }, async (t) => {
   const { browserbear } = await bear(t, { FAKE_MENU: 'Michael (convex.dev)=mike@convex.dev|Family|Spare' });
   await browserbear('tabs', '--profile', 'mike@convex.dev', '--open-profile');
   await assert.rejects(browserbear('tabs', '--profile', 'Michael'), /no profile is called "Michael".*Did you mean "Michael \(convex\.dev\)"/);
 });
 
-test("a profile Chrome's list names is found by that name even if it connected before the list could be read", async (t) => {
+test("a profile Chrome's list names is found by that name even if it connected before the list could be read", { skip: noUserChrome }, async (t) => {
   const dir = fs.mkdtempSync('/tmp/browserbear-ls-');
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const state = path.join(dir, 'Local State');

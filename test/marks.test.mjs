@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { startBear } from './harness.mjs';
+import { noUserChrome, startBear } from './harness.mjs';
 import { createMarks } from '../service/marks.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-test("an agent's tab carries its thread's name and state until the thread is done with it", async (t) => {
+test("an agent's tab carries its thread's name and state until the thread is done with it", { skip: noUserChrome }, async (t) => {
   // A fake tb: `list --json` prints whatever the test last wrote.
   const dir = fs.mkdtempSync(path.join('/tmp', 'bb-tb-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -73,7 +73,7 @@ test("an agent's tab carries its thread's name and state until the thread is don
 // A restarted service starts with no claims, but the extension keeps what it
 // drew and redraws it on every page load: a pill and "🐻 name ·" stayed on the
 // tab for good, with Stop and Open thread doing nothing.
-test("a restarted service takes off marks no thread has any more, but leaves a handed tab's", async (t) => {
+test("a restarted service takes off marks no thread has any more, but leaves a handed tab's", { skip: noUserChrome }, async (t) => {
   const sent = []; // [tabId, mark] the service asked the extension to draw
   const tabs = [
     { tabId: 8, url: 'https://example.com/', title: 'Example', active: true, agent: true, bear: true },

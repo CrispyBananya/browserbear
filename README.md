@@ -438,9 +438,8 @@ npm test
 The end-to-end test plays the extension over native messaging to the real host, which
 starts the real service, which the real CLI talks to. No Chrome needed.
 
-On Linux run the ones for the agents' browser, which use the Chrome installed there:
-`node --test test/linux.test.mjs test/agent-windowless.test.mjs test/agent-start.test.mjs`.
-Many of the others play a Chrome of the user's, so they only mean something on a Mac.
+It runs on Linux too, with the Chrome installed there. The tests that play a Chrome of
+the user's only mean something on a Mac, so they're skipped, each saying why.
 
 The `*-props.test.mjs` files are random tests: each tries a few hundred generated cases
 (wire framing cut at every point, snapshot diffs, handoff waits, calls racing timeouts

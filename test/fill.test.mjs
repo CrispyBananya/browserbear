@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { startBear, root } from './harness.mjs';
+import { noUser, root, startBear } from './harness.mjs';
 import { allowedFor, loginMatches, pickLogin, sameSite } from '../service/onepassword.mjs';
 
 const OP = path.join(root, 'test', 'fakes', 'op.mjs');
@@ -68,7 +68,7 @@ function fakePage() {
   return page;
 }
 
-test("fill types the login into the agent's page and never prints it", async (t) => {
+test("fill types the login into the agent's page and never prints it", { skip: noUser }, async (t) => {
   const page = fakePage();
   const { browserbear } = await startBear(t, page.onOp, { BROWSERBEAR_OP: OP }, { instance: 'agent-chrome' });
   const fails = (p, re) => assert.rejects(p, (e) => (assert.match(e.stderr, re), true));
@@ -101,7 +101,7 @@ test("fill types the login into the agent's page and never prints it", async (t)
   await fails(browserbear('fill', '7', '--item', 'aaa'), /split across several boxes/);
 });
 
-test('fill stops if the tab went to another site while 1Password was asking', async (t) => {
+test('fill stops if the tab went to another site while 1Password was asking', { skip: noUser }, async (t) => {
   const page = fakePage();
   page.at = 'https://evil.test/login';
   const { browserbear } = await startBear(t, page.onOp, { BROWSERBEAR_OP: OP }, { instance: 'agent-chrome' });
@@ -109,12 +109,12 @@ test('fill stops if the tab went to another site while 1Password was asking', as
   assert.deepEqual(page.typed, []);
 });
 
-test("fill won't sign in in the user's own profiles", async (t) => {
+test("fill won't sign in in the user's own profiles", { skip: noUser }, async (t) => {
   const { browserbear } = await startBear(t, ({ op }) => (op === 'tabs' ? [{ tabId: 7, url: 'https://example.com/', title: 'X', active: true, agent: true, bear: true }] : {}), { BROWSERBEAR_OP: OP });
   await assert.rejects(browserbear('fill', '7'), (e) => (assert.match(e.stderr, /fill only signs in in the agent's own Chrome/), true));
 });
 
-test("reads come back once the unreadable filled-tabs file is deleted, as the error says", async (t) => {
+test("reads come back once the unreadable filled-tabs file is deleted, as the error says", { skip: noUser }, async (t) => {
   const page = fakePage();
   const { browserbear, home } = await startBear(t, page.onOp, { BROWSERBEAR_OP: OP }, { instance: 'agent-chrome' });
   const fails = (p, re) => assert.rejects(p, (e) => (assert.match(e.stderr, re), true));

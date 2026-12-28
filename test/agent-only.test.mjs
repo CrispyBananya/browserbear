@@ -2,9 +2,9 @@
 // agent's own Chrome and his profiles are refused with what to do instead.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startBear } from './harness.mjs';
+import { noUserChrome, startBear } from './harness.mjs';
 
-test("agent-only refuses the user's profiles and their tabs, and is off by default", async (t) => {
+test("agent-only refuses the user's profiles and their tabs, and is off by default", { skip: noUserChrome }, async (t) => {
   const { browserbear } = await startBear(t, ({ op, args }) => {
     if (op === 'tabs') return [{ tabId: 1, url: 'https://x.com/', title: 'X', active: true, agent: true, bear: true }];
     if (op === 'open') return { tabId: 2, url: args.url, title: 'Opened', active: true, agent: true, bear: true };

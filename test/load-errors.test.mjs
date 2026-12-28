@@ -10,7 +10,7 @@ import http from 'node:http';
 import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
-import { CFT, extensionInChrome, startBear } from './harness.mjs';
+import { CFT, extensionInChrome, noUserChrome, startBear } from './harness.mjs';
 
 const CERT_ERROR = 'net::ERR_CERT_COMMON_NAME_INVALID';
 
@@ -87,7 +87,7 @@ test("goto to a host that doesn't resolve is an error even though the page can b
   assert.match(await browserbear('read', '7'), /can’t be reached/);
 });
 
-test("profiles still work by email when Chrome's list can't be read", async (t) => {
+test("profiles still work by email when Chrome's list can't be read", { skip: noUserChrome }, async (t) => {
   const { browserbear, profiles } = await startBear(t, ({ op }) => (op === 'tabs' ? [] : true), { BROWSERBEAR_CHROME_LOCAL_STATE: '/nonexistent/Local State' });
   assert.match(profiles, /● me@example\.com/);
   assert.match(profiles, /can't read Chrome's list of profiles/);
@@ -95,7 +95,7 @@ test("profiles still work by email when Chrome's list can't be read", async (t) 
   await assert.rejects(browserbear('tabs', '--profile', 'Default'), /no connected profile matches "Default"; connected: me@example\.com\. .*can't read Chrome's list.*use the email/);
 });
 
-test('a profile is found by its folder when the list can be read', async (t) => {
+test('a profile is found by its folder when the list can be read', { skip: noUserChrome }, async (t) => {
   const { browserbear } = await startBear(t, ({ op }) => (op === 'tabs' ? [] : true));
   assert.match(await browserbear('tabs', '--profile', 'Profile 2'), /Work \(me@example\.com\):/);
   await assert.rejects(browserbear('tabs', '--profile', 'Default'), (e) => /no connected profile matches "Default"; connected: Work/.test(e.message) && !/can't read/.test(e.message));
@@ -153,7 +153,7 @@ test('a refusal in Chrome\'s own wording says to reload the extension', async (t
   await assert.rejects(browserbear('eval', '7', '1'), /older BrowserBear extension code.*browserbear reload/);
 });
 
-test('a profile is found by the "Name (email)" its own errors print', async (t) => {
+test('a profile is found by the "Name (email)" its own errors print', { skip: noUserChrome }, async (t) => {
   const { browserbear } = await startBear(t, ({ op }) => (op === 'tabs' ? [] : true));
   await assert.rejects(browserbear('tabs', '--profile', 'Default'), /connected: Work \(me@example\.com\)/);
   assert.match(await browserbear('tabs', '--profile', 'Work (me@example.com)'), /Work \(me@example\.com\):/);

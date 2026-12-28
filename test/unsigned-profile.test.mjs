@@ -4,9 +4,9 @@
 // wasn't connected, and the short id errors printed for it was refused.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { startBear } from './harness.mjs';
+import { noUserChrome, startBear } from './harness.mjs';
 
-test('a profile not signed in to Chrome is listed and found by its short id', async (t) => {
+test('a profile not signed in to Chrome is listed and found by its short id', { skip: noUserChrome }, async (t) => {
   const { browserbear } = await startBear(t, ({ op }) => (op === 'tabs' ? [] : true), {}, { instance: '9f1a402cdeadbeef', email: '' });
   const out = await browserbear('profiles');
   assert.match(out, /○ Work \(me@example\.com, Profile 2\): extension not connected/);

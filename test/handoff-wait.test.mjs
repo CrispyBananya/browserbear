@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { startBear, root, CFT, extensionInChrome } from './harness.mjs';
+import { CFT, extensionInChrome, noUserChrome, root, startBear } from './harness.mjs';
 import { createHandoffWatch, looksLikeSignIn, urlMatches, UntilAlreadyMet } from '../service/handoff-wait.mjs';
 
 const look = (url, more = {}) => ({ url, title: 'Page', status: 'complete', signInForm: false, text: false, ...more });
@@ -154,7 +154,7 @@ test('--until-url and --until-text together wait for both', () => {
   assert.ok(play([[0, look('https://a.com/checkout?stage=pay')], [3000, look('https://a.com/checkout?stage=pay')], [6000, look('https://a.com/checkout?stage=done')]], { untilUrl: '*stage=done*' }));
 });
 
-test('--wait --until-url already true at the start: exits 1 and says why', async (t) => {
+test('--wait --until-url already true at the start: exits 1 and says why', { skip: noUserChrome }, async (t) => {
   const { world, run } = await waitingBear(t, 'https://console.scaleway.com/onboarding');
   world.signInForm = false;
   const { code, out } = await run('--until-url', 'https://console.scaleway.com/*').done;
@@ -163,7 +163,7 @@ test('--wait --until-url already true at the start: exits 1 and says why', async
   assert.doesNotMatch(out, /the user has finished/);
 });
 
-test('--wait: an address and an answer from different pages are no answer', async (t) => {
+test('--wait: an address and an answer from different pages are no answer', { skip: noUserChrome }, async (t) => {
   const { world, run, until } = await waitingBear(t, 'https://a.com/start');
   world.signInForm = false;
   // In BrowserBear's window the whole time, as every tab in the agents' browser is.
@@ -224,7 +224,7 @@ async function waitingBear(t, first, extraEnv) {
   return { ...bear, world, run, until };
 }
 
-test('--wait: the tab reaches its destination, the bar says thanks, the CLI says where', async (t) => {
+test('--wait: the tab reaches its destination, the bar says thanks, the CLI says where', { skip: noUserChrome }, async (t) => {
   const { world, run, until, browserbear } = await waitingBear(t, PWD);
   const wait = run();
   await until(() => wait.output().includes('in front of the user'));
@@ -247,7 +247,7 @@ test('--wait: the tab reaches its destination, the bar says thanks, the CLI says
   assert.doesNotMatch(await browserbear('tabs'), /🐻/);
 });
 
-test('--wait: Done on the bar finishes it, for a page that never changes', async (t) => {
+test('--wait: Done on the bar finishes it, for a page that never changes', { skip: noUserChrome }, async (t) => {
   const { world, run, until, fromExtension } = await waitingBear(t, 'https://a.com/approve');
   const wait = run();
   await until(() => world.marks.at(-1)?.finish === true);
@@ -259,7 +259,7 @@ test('--wait: Done on the bar finishes it, for a page that never changes', async
 
 // An agent looking at the tab while the user's on it (they wrote in to say
 // they're stuck) took Done off the bar for the rest of the wait.
-test('--wait: a command on the handed tab leaves Done on the bar', async (t) => {
+test('--wait: a command on the handed tab leaves Done on the bar', { skip: noUserChrome }, async (t) => {
   const { world, run, until, browserbear, fromExtension } = await waitingBear(t, 'https://a.com/approve');
   const wait = run('--timeout', '15');
   await until(() => world.marks.at(-1)?.finish === true);
@@ -273,7 +273,7 @@ test('--wait: a command on the handed tab leaves Done on the bar', async (t) => 
   assert.match(out, /they clicked Done/);
 });
 
-test('--wait: Done clicked just before a command on the tab still counts', async (t) => {
+test('--wait: Done clicked just before a command on the tab still counts', { skip: noUserChrome }, async (t) => {
   const { world, run, until, browserbear, fromExtension } = await waitingBear(t, 'https://a.com/approve');
   const wait = run('--timeout', '10');
   await until(() => world.marks.at(-1)?.finish === true);
@@ -284,7 +284,7 @@ test('--wait: Done clicked just before a command on the tab still counts', async
   assert.match(out, /they clicked Done/);
 });
 
-test('--wait: closing the tab exits 2 and says so', async (t) => {
+test('--wait: closing the tab exits 2 and says so', { skip: noUserChrome }, async (t) => {
   const { world, run, until } = await waitingBear(t, PWD);
   const wait = run();
   await until(() => world.marks.at(-1)?.finish === true);
@@ -294,14 +294,14 @@ test('--wait: closing the tab exits 2 and says so', async (t) => {
   assert.match(out, /tab 8 was closed before they finished; it was last on Sign in/);
 });
 
-test('--wait: the timeout exits 124 and says where the tab is', async (t) => {
+test('--wait: the timeout exits 124 and says where the tab is', { skip: noUserChrome }, async (t) => {
   const { run } = await waitingBear(t, PWD);
   const { code, out } = await run('--timeout', '2').done;
   assert.equal(code, 124);
   assert.match(out, /timed out after 2 s .*still on Sign in/);
 });
 
-test('--wait: ✕ on the bar leaves it off, and the wait still ends', async (t) => {
+test('--wait: ✕ on the bar leaves it off, and the wait still ends', { skip: noUserChrome }, async (t) => {
   const { world, run, until, fromExtension } = await waitingBear(t, PWD);
   const wait = run();
   await until(() => world.marks.at(-1)?.finish === true);
@@ -314,7 +314,7 @@ test('--wait: ✕ on the bar leaves it off, and the wait still ends', async (t) 
   assert.equal(world.marks.length, count, 'no bar came back, not even the thanks');
 });
 
-test('--until-text on an extension too old to answer says so rather than wait for ever', async (t) => {
+test('--until-text on an extension too old to answer says so rather than wait for ever', { skip: noUserChrome }, async (t) => {
   const tab = { tabId: 8, url: PWD, title: 'Sign in', status: 'complete', agent: true };
   const { env } = await startBear(t, ({ op }) => {
     if (op === 'tabs') return [tab];

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CFT, extensionInChrome } from './harness.mjs';
 
-test('the extension preserves Chrome’s exact opener tab identity', { skip: !CFT }, async t => {
+test('the extension preserves Chrome’s exact opener tab identity', { skip: !CFT && 'no Chrome for Testing' }, async t => {
   const inWorker = await extensionInChrome(t);
   const result = await inWorker(`(async () => {
     const parent = await chrome.tabs.create({ url: 'about:blank' });

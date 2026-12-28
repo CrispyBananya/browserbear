@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { startBear, root } from './harness.mjs';
+import { noUserChrome, root, startBear } from './harness.mjs';
 
 test("a hidden agent tab is woken before it's read; your own tabs aren't", async (t) => {
   const awake = new Set();
@@ -58,7 +58,7 @@ test("a hidden agent tab is woken before it's read; your own tabs aren't", async
 // another: Chrome throttled its timers and each page took a minute (17 Nov).
 // eval and goto now wake an agent's tab first; one of the user's own is left
 // hidden, with a note on stderr that keeps eval's stdout clean.
-test('eval and goto wake a hidden agent tab first; a hidden user tab gets a note', async (t) => {
+test('eval and goto wake a hidden agent tab first; a hidden user tab gets a note', { skip: noUserChrome }, async (t) => {
   const awake = new Set();
   const calls = [];
   let dragged = false;

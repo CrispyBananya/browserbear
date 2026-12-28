@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { CFT, extensionInChrome, root, startBear } from './harness.mjs';
+import { CFT, extensionInChrome, noUserChrome, root, startBear } from './harness.mjs';
 import { encodeNative, nativeReader } from '../service/wire.mjs';
 
 const ZOHO = { url: 'https://campaigns.example/campaign/42?token=secret-reset-token#x', title: 'Zoho Campaigns' };
@@ -36,7 +36,7 @@ const until = async (check, ms = 5000) => {
   throw new Error('timed out waiting');
 };
 
-test('a tab closed in Chrome says when and how', async (t) => {
+test('a tab closed in Chrome says when and how', { skip: noUserChrome }, async (t) => {
   let tabs = [agentTab(5)];
   let closed = null;
   const { browserbear } = await startBear(t, ({ op }) => {
@@ -57,7 +57,7 @@ test('a tab closed in Chrome says when and how', async (t) => {
   assert.match(await browserbear('close', '5').then(() => null, (e) => e.stderr), /with its whole window/);
 });
 
-test('a tab lost to Chrome restarting says so, and where the page is now', async (t) => {
+test('a tab lost to Chrome restarting says so, and where the page is now', { skip: noUserChrome }, async (t) => {
   let tabs = [agentTab(5)];
   let started = 1;
   const { browserbear } = await startBear(t, ({ op }) => {
@@ -107,7 +107,7 @@ test('a claim from before Chrome restarted does not pass to the tab that gets it
 
 // Profiles share Chrome's numbering: after a restart the number of a tab lent
 // in one profile can be a tab of another's.
-test("a claim in one profile doesn't pass to another profile's tab with its number", async (t) => {
+test("a claim in one profile doesn't pass to another profile's tab with its number", { skip: noUserChrome }, async (t) => {
   const tab7 = (title) => ({ tabId: 7, url: 'https://mail.example/', title, active: true, agent: false, bear: false });
   let mine = [tab7('Lent in the first profile')];
   let theirs = [];
@@ -158,7 +158,7 @@ test("a profile that's only reconnecting is waited for, not taken for gone", asy
   assert.ok(Date.now() - start < 12_000, 'waited on the profile that hung');
 });
 
-test('two BrowserBear extensions in one profile are named, and --profile picks the newer', async (t) => {
+test('two BrowserBear extensions in one profile are named, and --profile picks the newer', { skip: noUserChrome }, async (t) => {
   const tabs = [agentTab(5), agentTab(6, { agent: false, bear: false })];
   const asked = { new: [], old: [] };
   const onOp = (who) => ({ op }) => {
@@ -178,7 +178,7 @@ test('two BrowserBear extensions in one profile are named, and --profile picks t
 });
 
 // Two profiles signed in to the same account aren't taken for one.
-test('two profiles with the same email but different tabs stay ambiguous', async (t) => {
+test('two profiles with the same email but different tabs stay ambiguous', { skip: noUserChrome }, async (t) => {
   const onOp = (tabId) => ({ op }) => {
     if (op === 'tabs') return [agentTab(tabId)];
     throw new Error(`unexpected op ${op}`);

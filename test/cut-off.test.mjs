@@ -8,7 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import { root, startBear } from './harness.mjs';
+import { noUserChrome, root, startBear } from './harness.mjs';
 import { encodeNative, nativeReader } from '../service/wire.mjs';
 
 const tab = { tabId: 9, url: 'https://campaigns.example/', title: 'Campaigns', active: true };
@@ -117,7 +117,7 @@ async function withOtherCopy(t, mine) {
 
 // The other copy's hello has no id (0.3.8 didn't send one): its host fills it
 // in from the origin Chrome started it with (chrome-extension://y/).
-test("a cut-off names the other copy of BrowserBear that has the same name, and what to do", async (t) => {
+test("a cut-off names the other copy of BrowserBear that has the same name, and what to do", { skip: noUserChrome }, async (t) => {
   const bear = await withOtherCopy(t, { version: '0.3.13', extensionId: 'iljcldkflmlnmfhbllafbbfnchhoccok' });
   const e = await bear.browserbear('read', '9').then(() => null, (err) => err.stderr || err.message);
   assert.match(e, /kept cutting BrowserBear's debugger off from tab 9/);
@@ -127,14 +127,14 @@ test("a cut-off names the other copy of BrowserBear that has the same name, and 
   assert.match(await bear.browserbear('profiles'), /Different copies of BrowserBear with the same name: .*0\.3\.13.*0\.3\.8 in studio@example\.com/);
 });
 
-test('the same extension at two versions (one profile updated before the other) is no clash', async (t) => {
+test('the same extension at two versions (one profile updated before the other) is no clash', { skip: noUserChrome }, async (t) => {
   const bear = await withOtherCopy(t, { version: '0.3.15', extensionId: 'y', extensionName: 'BrowserBear' });
   const e = await bear.browserbear('read', '9').then(() => null, (err) => err.stderr || err.message);
   assert.doesNotMatch(e, /Another copy/);
   assert.doesNotMatch(await bear.browserbear('profiles'), /Different copies/);
 });
 
-test("an unpacked copy with a name of its own doesn't clash with the store's", async (t) => {
+test("an unpacked copy with a name of its own doesn't clash with the store's", { skip: noUserChrome }, async (t) => {
   const bear = await withOtherCopy(t, { version: '0.3.15', extensionId: 'iljcldkflmlnmfhbllafbbfnchhoccok', extensionName: 'BrowserBear (unpacked)' });
   const e = await bear.browserbear('read', '9').then(() => null, (err) => err.stderr || err.message);
   assert.match(e, /kept cutting BrowserBear's debugger off from tab 9/);

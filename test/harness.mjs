@@ -72,6 +72,8 @@ export async function startBear(t, onOp, extraEnv = {}, { instance = 'inst-1', e
 export const CHROME = process.env.CHROME_PATH || (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/bin/google-chrome-stable');
 // For tests of the user's own Chrome, or of what only a Mac can be asked for.
 export const macOnly = process.platform !== 'darwin' && 'Mac only';
+export const noUserChrome = process.platform !== 'darwin' && "needs the user's own Chrome, which a Linux machine doesn't have";
+export const noUser = process.platform !== 'darwin' && "needs the user at the screen, which a Linux machine doesn't have";
 // The same Chrome as BROWSERBEAR_AGENT_APP takes it: the .app it's in.
 export const AGENT_APP = CHROME.replace(/(\.app)\/.*$/, '$1');
 
@@ -216,7 +218,24 @@ async function pickChromium() {
     }
     if (seen[key]) return binary;
   }
-  return null;
+  // The installed Chrome can do it on Linux, over a pipe (loadUnpacked). The
+  // Mac could too, but its tests stay on Playwright's.
+  return process.platform === 'linux' && fs.existsSync(CHROME) ? CHROME : null;
+}
+
+// Branded Chrome ignores --load-extension, but takes one from whoever holds the
+// pipe it was started with.
+async function loadUnpacked(chrome, dir) {
+  const [to, from] = [chrome.stdio[3], chrome.stdio[4]];
+  const answer = new Promise((resolve, reject) => {
+    let got = '';
+    from.on('data', (d) => (got += d).includes('\0') && resolve(JSON.parse(got.split('\0')[0])));
+    from.once('close', () => reject(new Error(`Chrome went before it loaded ${dir}`)));
+  });
+  to.write(`${JSON.stringify({ id: 1, method: 'Extensions.loadUnpacked', params: { path: dir } })}\0`);
+  const { error } = await answer;
+  if (error) throw new Error(`Chrome didn't load ${dir}: ${error.message}`);
+  from.removeAllListeners('data');
 }
 
 export const CFT = await pickChromium();
@@ -226,8 +245,10 @@ const BEAR_ID = 'iljcldkflmlnmfhbllafbbfnchhoccok'; // from the manifest's key
 // runs in its service worker, resolving to its value or rejecting with its error.
 export async function extensionInChrome(t, otherExtensions = []) {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'browserbear-cft-'));
-  const exts = [path.join(root, 'extension'), ...otherExtensions].join(',');
-  const chrome = spawn(CFT, ['--headless=new', NO_KEYCHAIN, '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', `--disable-extensions-except=${exts}`, `--load-extension=${exts}`, 'about:blank'], { stdio: 'ignore' });
+  const dirs = [path.join(root, 'extension'), ...otherExtensions];
+  const exts = dirs.join(',');
+  const branded = CFT === CHROME;
+  const chrome = spawn(CFT, ['--headless=new', NO_KEYCHAIN, '--remote-debugging-port=0', `--user-data-dir=${profile}`, '--no-first-run', ...(branded ? ['--remote-debugging-pipe', '--enable-unsafe-extension-debugging'] : [`--disable-extensions-except=${exts}`, `--load-extension=${exts}`]), 'about:blank'], { stdio: branded ? ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] : 'ignore' });
   t.after(async () => {
     const gone = new Promise((r) => chrome.once('exit', r));
     chrome.kill();
@@ -245,6 +266,7 @@ export async function extensionInChrome(t, otherExtensions = []) {
     ws.onerror = reject;
   });
   t.after(() => ws.close());
+  if (branded) for (const dir of dirs) await loadUnpacked(chrome, dir);
   let next = 1;
   const waiting = new Map();
   ws.onmessage = ({ data }) => {
