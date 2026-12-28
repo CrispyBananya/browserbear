@@ -2,12 +2,13 @@
 // the extension: onOp answers each { id, op, args } the host passes on.
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import os from 'node:os';
-import { spawn, execFile } from 'node:child_process';
+import { spawn, execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { encodeNative, nativeReader } from '../service/wire.mjs';
+import { encodeNative, line, lineReader, nativeReader } from '../service/wire.mjs';
 
 export const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const run = promisify(execFile);
@@ -64,6 +65,8 @@ export async function startBear(t, onOp, extraEnv = {}, { instance = 'inst-1', e
 }
 
 export const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+// The same Chrome as BROWSERBEAR_AGENT_APP takes it: the .app it's in.
+export const AGENT_APP = CHROME.replace(/(\.app)\/.*$/, '$1');
 
 // Every Chrome the tests start gets this. Without it Chrome reads its cookie key
 // from the login keychain, and on a build macOS hasn't seen before (each new
@@ -109,6 +112,46 @@ export async function headlessChrome(t) {
       waiting.set(id, { resolve, reject });
       ws.send(JSON.stringify({ id, method, params, sessionId }));
     });
+}
+
+const freePort = () => new Promise((resolve) => {
+  const s = net.createServer().listen(0, '127.0.0.1', () => {
+    const { port } = s.address();
+    s.close(() => resolve(port));
+  });
+});
+
+// startBear, whose --profile agent is the real host (agent/agent-host.mjs) and
+// a real windowless Chrome, on a port and in a folder of the test's own.
+// browsers() is the browser processes running on that folder.
+export async function startAgentBear(t, onOp = ({ op }) => (op === 'tabs' ? [] : true), extraEnv = {}) {
+  let bear = null;
+  const processes = () => execFileSync('/bin/ps', ['-A', '-ww', '-o', 'pid=,args=']).toString().split('\n')
+    .map((l) => /^\s*(\d+)\s+(.*)$/.exec(l)).filter((m) => bear && m?.[2].includes(`--user-data-dir=${bear.home}/`)).map(([, pid, args]) => ({ pid: Number(pid), args }));
+  // Registered first, so it runs before startBear removes the folder. The host
+  // goes when its browser does.
+  t.after(async () => {
+    for (const signal of ['SIGTERM', 'SIGKILL']) {
+      for (const { pid } of processes()) try { process.kill(pid, signal); } catch {}
+      for (let i = 0; i < 50 && processes().length; i++) await new Promise((r) => setTimeout(r, 100));
+    }
+  });
+  const port = await freePort();
+  bear = await startBear(t, onOp, { BROWSERBEAR_AGENT_APP: AGENT_APP, BROWSERBEAR_AGENT_PORT: String(port), BROWSERBEAR_AGENT_FLAGS: NO_KEYCHAIN, BROWSERBEAR_AGENT_WINDOW: '', ...extraEnv });
+  const rpc = (cmd, args = {}, thread = 'thread-one') => new Promise((resolve, reject) => {
+    const conn = net.createConnection(path.join(bear.home, 'browserbear.sock'));
+    conn.on('connect', () => conn.write(line({ id: 1, cmd, args, thread })));
+    conn.on('data', lineReader((m) => { conn.end(); m.ok ? resolve(m.result) : reject(new Error(m.error)); }));
+    conn.on('error', reject);
+  });
+  const agentFile = (name) => path.join(bear.home, 'agent', name);
+  return {
+    ...bear, port, rpc, agentFile,
+    // The browser's own process, not its helpers (--type=renderer and so on).
+    browsers: () => processes().filter(({ args }) => !args.includes(' --type=')),
+    tabsFile: () => JSON.parse(fs.readFileSync(agentFile('tabs.json'), 'utf8')),
+    log: () => fs.readFileSync(agentFile('host.log'), 'utf8'),
+  };
 }
 
 // Playwright's Chromium, or nothing: branded Chrome won't load unpacked

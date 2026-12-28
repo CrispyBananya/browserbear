@@ -9,19 +9,25 @@
 //  - Headless Chrome and CEF are rejected by Google's sign-in ("This browser or
 //    app may not be secure"). Real windowed Chrome and stock Helium aren't,
 //    even with the debugging port open and scripted input.
-//  - A fixed debugging port doesn't set navigator.webdriver; a pipe would.
-//  - Each page gets a real window of its own, opened behind Mike's windows: a
-//    tab behind another in its window stops drawing, and so does a minimised
-//    window. Covered windows keep drawing and taking input with the flags below.
+//  - A fixed debugging port doesn't set navigator.webdriver; a pipe or port 0 would.
 //
-// Threadbear's Browser panel reads tabs.json to learn which tabs a thread has,
-// and asks the service for a still of each page and to bring its window forward.
+// It runs windowless (28 Dec 2026): no windows and no Dock icon, as a second
+// browser on his screen confused Mike, and what needs him happens in his own
+// Chrome. Sites refused windowless Chrome mostly for saying "HeadlessChrome",
+// so it gives the name it has with a window. `browserbear agent-window on`
+// brings back real windows, each page in one of its own opened behind Mike's:
+// a tab behind another in its window stops drawing, and so does a minimised
+// window. Covered windows keep drawing and taking input with the flags below.
+//
+// Threadbear's Browser panel reads tabs.json to learn which tabs a thread has
+// and whether they have a window, and asks the service for a still of each
+// page and to bring its window forward.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { HOME, SOCKET, line, serviceLink } from '../service/wire.mjs';
+import { AGENT_START_ERROR, HOME, SOCKET, agentWindowWanted, line, serviceLink } from '../service/wire.mjs';
 
 export const DIR = path.join(HOME, 'agent');
 const STATE = path.join(DIR, 'tabs.json');
@@ -36,10 +42,11 @@ const HEIGHT = 900;
 // belongs to Helium's own signature, so it's always launched as shipped, never
 // re-signed or bundled. It updates itself. Without it, Google Chrome.
 // BROWSERBEAR_AGENT_APP picks another (a path to an .app).
+const APP_DIRS = ['/Applications', path.join(os.homedir(), 'Applications')];
 function agentApp() {
   const want = process.env.BROWSERBEAR_AGENT_APP;
   if (want) return want;
-  for (const dir of ['/Applications', path.join(os.homedir(), 'Applications')]) {
+  for (const dir of APP_DIRS) {
     const helium = path.join(dir, 'Helium.app');
     if (fs.existsSync(helium)) return helium;
   }
@@ -52,7 +59,20 @@ export const BROWSER_NAME = path.basename(APP).replace(/\.app$/, '');
 // between two browsers. Google Chrome keeps the folder it always had.
 const PROFILE = path.join(DIR, BROWSER_NAME === 'Google Chrome' ? 'chrome-profile' : `${BROWSER_NAME.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-profile`);
 
-// Its windows are real windows on Mike's screens, opened behind whatever he's
+// The program inside the .app, for starting it windowless: `open` would have
+// macOS treat it as an app, and one started this way has no Dock icon.
+function appExecutable() {
+  const app = APP.includes('/') ? APP : APP_DIRS.map((dir) => path.join(dir, `${APP}.app`)).find((f) => fs.existsSync(f)) || `/Applications/${APP}.app`;
+  if (!app.endsWith('.app')) return app;
+  const dir = path.join(app, 'Contents', 'MacOS');
+  const named = path.join(dir, BROWSER_NAME);
+  if (fs.existsSync(named)) return named;
+  // An app named differently from its program: the only one in there.
+  const files = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+  return files.length === 1 ? path.join(dir, files[0]) : named;
+}
+
+// With windows, they're real ones on Mike's screens, opened behind whatever he's
 // using (8 Nov: the parked windows streamed into Threadbear's panel are gone).
 // --no-startup-window: otherwise the first window comes up in front of him.
 // The backgrounding switches keep a covered window drawing and taking input,
@@ -67,6 +87,15 @@ const CHROME_FLAGS = [
   '--disable-renderer-backgrounding',
   '--disable-background-timer-throttling',
 ];
+const HEADLESS = '--headless=new';
+// A screen a little bigger than the pages: left alone it's 800x600, smaller
+// than the 1280x900 window a page is told it's in.
+const WINDOWLESS_FLAGS = [HEADLESS, '--screen-info={1440x900}'];
+// More switches for the browser, for the tests (a keychain of their own).
+const EXTRA_FLAGS = (process.env.BROWSERBEAR_AGENT_FLAGS || '').split(' ').filter(Boolean);
+// Whether the browser that's running has no windows. What's wanted can differ:
+// one from before the switch is still up until it's restarted (ensureChrome).
+let windowless = !agentWindowWanted();
 
 fs.mkdirSync(PROFILE, { recursive: true, mode: 0o700 });
 const logFile = fs.createWriteStream(path.join(DIR, 'host.log'), { flags: 'a' });
@@ -79,6 +108,15 @@ async function browserWsUrl() {
   const r = await fetch(`http://127.0.0.1:${PORT}/json/version`).catch(() => null);
   return r?.ok ? (await r.json()).webSocketDebuggerUrl : null;
 }
+
+const psOf = (pid, what) => {
+  try {
+    return execFileSync('/bin/ps', ['-ww', '-o', `${what}=`, '-p', String(pid)]).toString().trim();
+  } catch {
+    return '';
+  }
+};
+const hasArg = (args, arg) => ` ${args} `.includes(` ${arg} `);
 
 // The program on the debugging port, from its process list: /json/version says
 // "Chrome/..." for Helium too.
@@ -93,7 +131,7 @@ async function runningApp(url) {
     });
     const pid = info?.result?.processInfo?.find((p) => p.type === 'browser')?.id;
     if (!pid) return { sock, path: null };
-    return { sock, pid, path: execFileSync('/bin/ps', ['-o', 'comm=', '-p', String(pid)]).toString().trim() };
+    return { sock, pid, path: psOf(pid, 'comm') || null, args: psOf(pid, 'args') };
   } catch {
     sock.close();
     return { sock: null, path: null };
@@ -129,53 +167,156 @@ async function updatedUnderneath() {
 // Asks the browser to quit, and if it won't, ends it: a copy that updated
 // itself underneath ignored Browser.close (Helium, 12 Nov 2026). Only ever a
 // process running our own profile folder, never one of Mike's browsers.
+// With a pid, waits for the process too: it shuts its port before it has
+// finished writing its profile, and a new one started on the same folder in
+// between hands over to the old one and exits.
 async function closeBrowser(askToClose, pid) {
+  // The whole value, up to the next switch: not ${PROFILE}-something else.
+  const ours = pid && hasArg(psOf(pid, 'args'), `--user-data-dir=${PROFILE}`);
+  const there = () => {
+    try {
+      return process.kill(pid, 0);
+    } catch {
+      return false;
+    }
+  };
+  const up = async () => (await browserWsUrl()) || (ours && there());
   askToClose();
   for (let i = 0; i < 25 && (await browserWsUrl()); i++) await sleep(200);
-  if (!(await browserWsUrl()) || !pid) return;
-  let args = '';
-  try {
-    args = execFileSync('/bin/ps', ['-o', 'args=', '-p', String(pid)]).toString();
-  } catch {}
-  // The whole value, up to the next switch: not ${PROFILE}-something else.
-  if (!` ${args.trim()} `.includes(` --user-data-dir=${PROFILE} `)) return;
+  // It's on its way out: longer to finish than one that ignored the ask.
+  if (!(await browserWsUrl())) for (let i = 0; i < 50 && (await up()); i++) await sleep(200);
+  if (!ours || !(await up())) return;
   log("it didn't quit; ending it, pid", pid);
   for (const signal of ['SIGTERM', 'SIGKILL']) {
     try {
       process.kill(pid, signal);
     } catch {}
-    for (let i = 0; i < 25 && (await browserWsUrl()); i++) await sleep(200);
-    if (!(await browserWsUrl())) return;
+    for (let i = 0; i < 25 && (await up()); i++) await sleep(200);
+    if (!(await up())) return;
   }
 }
 
 const isOurApp = (exe) => !exe || (APP.includes('/') ? exe.startsWith(`${APP}/`) : exe.includes(`/${APP}.app/`));
 
+// The browser is started with these and no more of this process's environment,
+// which can hold an agent's keys. (`open` never passed any of it on.)
+const BROWSER_ENV = Object.fromEntries(
+  Object.entries(process.env).filter(([k]) => /^(HOME|PATH|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_\w+|TZ)$/.test(k)),
+);
+
+// What went wrong when it wouldn't start, in words, from what it printed.
+function whyNoStart(printed) {
+  const last = printed.trim().split('\n').pop().slice(0, 300);
+  return last ? `: ${last}` : '';
+}
+
+// The name the browser gives itself with a window: its own, asked for rather
+// than written here so it's right for whichever version is installed, with
+// "HeadlessChrome" made "Chrome". Only the browser knows it, and it has to be
+// told on its command line to use it everywhere (workers and popups too), so a
+// throwaway copy with an empty profile says it first, once per version.
+const USER_AGENT = path.join(DIR, 'user-agent.json');
+async function plainUserAgent(exe) {
+  const version = versionOnDisk(exe);
+  try {
+    const kept = JSON.parse(fs.readFileSync(USER_AGENT, 'utf8'));
+    if (version && kept.version === version && kept.exe === exe) return kept.userAgent;
+  } catch {}
+  const dir = fs.mkdtempSync(path.join(DIR, 'ask-'));
+  try {
+    const page = 'data:text/html,<script>document.write(navigator.userAgent)</script>';
+    const flags = [HEADLESS, '--use-mock-keychain', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${dir}`, ...EXTRA_FLAGS, '--dump-dom', page];
+    // Ended as soon as it has said it: Helium often prints this and then never
+    // quits (Tinker Desk, 28 Dec 2026).
+    const { said, printed } = await new Promise((resolve) => {
+      const child = spawn(exe, flags, { stdio: ['ignore', 'pipe', 'pipe'], env: BROWSER_ENV });
+      let said = '';
+      let printed = '';
+      const done = () => {
+        clearTimeout(timer);
+        child.kill('SIGKILL');
+        resolve({ said, printed });
+      };
+      const timer = setTimeout(() => ((printed += "\nit didn't answer in 15 s"), done()), 15_000);
+      child.stdout.on('data', (d) => (said += d).includes('</html>') && done());
+      child.stderr.on('data', (d) => { printed += d; });
+      child.on('error', (e) => ((printed += e.message), done()));
+      child.on('close', done);
+    });
+    const userAgent = /Mozilla\/[^<]+/.exec(said)?.[0].trim().replace('HeadlessChrome', 'Chrome');
+    if (!userAgent) throw new Error(`the agents' browser (${BROWSER_NAME}) didn't start${whyNoStart(printed)}`);
+    if (version) fs.writeFileSync(USER_AGENT, JSON.stringify({ exe, version, userAgent }));
+    return userAgent;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+// Starts it with no window. It outlives this host, as one started with `open`
+// does, so what it prints goes to a file: a pipe would close with the host.
+const PRINTED = path.join(DIR, 'browser.log');
+async function startWindowless() {
+  const exe = appExecutable();
+  const userAgent = await plainUserAgent(exe);
+  const out = fs.openSync(PRINTED, 'w', 0o600);
+  const child = spawn(exe, [...CHROME_FLAGS, ...WINDOWLESS_FLAGS, `--user-agent=${userAgent}`, ...EXTRA_FLAGS], { detached: true, stdio: ['ignore', 'ignore', out], env: BROWSER_ENV });
+  fs.closeSync(out);
+  const started = { gone: false };
+  child.on('exit', () => { started.gone = true; });
+  child.on('error', (e) => { started.gone = true; fs.appendFileSync(PRINTED, `${e.message}\n`); });
+  child.unref();
+  return started;
+}
+
+// The pages a browser about to be restarted has open, to open again in the
+// new one under the same tab ids: agents may be working in them.
+let reopen = []; // { targetId, url }
+async function openPages() {
+  const r = await fetch(`http://127.0.0.1:${PORT}/json/list`).catch(() => null);
+  const list = r?.ok ? await r.json().catch(() => []) : [];
+  return list.filter((t) => t.type === 'page' && /^https?:/.test(t.url)).map((t) => ({ targetId: t.id, url: t.url }));
+}
+
 async function ensureChrome() {
+  const wantWindowless = !agentWindowWanted();
   let url = await browserWsUrl();
   if (url) {
     // Another browser on our port: the agents' old Google Chrome from before
     // Helium (8 Nov 2026), say. Close it and start the right one, or agents
     // would carry on in it under Helium's name.
-    const { sock, pid, path: exe } = await runningApp(url);
+    const { sock, pid, path: exe, args } = await runningApp(url);
     browserExe = exe;
-    const stale = isOurApp(exe) && (await updatedUnderneath());
-    if (isOurApp(exe) && !stale) { sock?.close(); return url; }
+    const ours = isOurApp(exe);
+    const stale = ours && (await updatedUnderneath());
+    // Ours, but with windows when it should have none, or the other way round:
+    // the one that was running when that changed.
+    const running = args ? hasArg(args, HEADLESS) : wantWindowless;
+    const switching = ours && running !== wantWindowless;
+    if (ours && !stale && !switching) {
+      sock?.close();
+      windowless = running;
+      return url;
+    }
     if (stale) log(`${BROWSER_NAME} ${stale.running} is running but ${stale.disk} is on disk, so it can't start new pages; restarting it`);
+    if (switching) log(`${BROWSER_NAME} is running ${running ? 'windowless' : 'with windows'}; restarting it ${wantWindowless ? 'windowless' : 'with windows'}`);
+    if (ours) reopen = await openPages();
     log('closing', exe, 'on our port, to start', APP);
-    await closeBrowser(() => sock.send(JSON.stringify({ id: 2, method: 'Browser.close' })), stale ? pid : null);
+    await closeBrowser(() => sock.send(JSON.stringify({ id: 2, method: 'Browser.close' })), ours ? pid : null);
     sock.close();
-    if (await browserWsUrl()) throw new Error(stale ? `the agents' browser (${BROWSER_NAME}) updated itself and wouldn't quit to restart; quit it and try again` : `another browser (${exe}) is on the agents' port ${PORT} and didn't close`);
+    if (await browserWsUrl()) throw new Error(ours ? `the agents' browser (${BROWSER_NAME}) ${stale ? 'updated itself' : 'has to restart'} and wouldn't quit; quit it and try again` : `another browser (${exe}) is on the agents' port ${PORT} and didn't close`);
     url = null;
   }
-  log('starting', APP);
+  windowless = wantWindowless;
+  log('starting', APP, windowless ? 'windowless' : 'with windows');
+  let started = null;
+  if (windowless) started = await startWindowless();
   // -g: don't bring it to the front. -n: a copy of its own, beside any Mike runs.
-  spawn('open', ['-g', '-n', '-a', APP, '--args', ...CHROME_FLAGS], { stdio: 'ignore' });
-  for (let i = 0; i < 100 && !url; i++) {
+  else spawn('open', ['-g', '-n', '-a', APP, '--args', ...CHROME_FLAGS, ...EXTRA_FLAGS], { stdio: 'ignore' });
+  for (let i = 0; i < 100 && !url && !started?.gone; i++) {
     await sleep(200);
     url = await browserWsUrl();
   }
-  if (!url) throw new Error(`the agents' browser (${BROWSER_NAME}) didn't start`);
+  if (!url) throw new Error(`the agents' browser (${BROWSER_NAME}) didn't start${started ? whyNoStart(fs.readFileSync(PRINTED, 'utf8')) : ''}`);
   return url;
 }
 
@@ -239,8 +380,33 @@ async function connectChrome() {
     log('Chrome went away');
     process.exit(0);
   };
+  // Before Chrome says what's open, so each page has its old tab id by then.
+  const again = [];
+  for (const { targetId: was, url } of reopen.splice(0)) {
+    const { targetId } = await newPage();
+    ids[targetId] = ids[was] ?? nextTab++;
+    if (owners[was]) owners[targetId] = owners[was];
+    delete ids[was];
+    delete owners[was];
+    again.push({ targetId, url });
+  }
+  if (again.length) {
+    fs.writeFileSync(IDS, JSON.stringify(ids));
+    fs.writeFileSync(OWNERS, JSON.stringify(owners));
+    log('opening', again.length, 'pages again');
+  }
   await browserCall('Target.setDiscoverTargets', { discover: true });
+  const { targetInfos } = await browserCall('Target.getTargets');
+  targetInfos.forEach(track);
+  // Not waited for: a slow site mustn't hold the browser up.
+  for (const { targetId, url } of again) {
+    const tab = known.get(byTarget.get(targetId));
+    Object.assign(tab, { url, status: 'loading' });
+    goTo(tab, url).catch((e) => log("couldn't open tab", tab.tabId, 'again:', e.message));
+  }
 }
+
+const newPage = () => browserCall('Target.createTarget', { url: 'about:blank', newWindow: true, background: true, width: WIDTH, height: HEIGHT });
 
 // ---- Tabs ----
 
@@ -316,6 +482,7 @@ let writing = null;
 function writeState() {
   writing ||= setTimeout(() => {
     writing = null;
+    // windowless: there's no window for the panel's Show window to bring forward.
     const tabs = [...known.values()].map(({ tabId, targetId, url, title, thread, mark, status, handoffs, openedAt, popup }) => ({
       tabId,
       targetId,
@@ -329,9 +496,10 @@ function writeState() {
       handoffs,
       openedAt,
       popup: !!popup,
+      windowless,
     }));
     const tmp = `${STATE}.${process.pid}`;
-    fs.writeFileSync(tmp, JSON.stringify({ port: PORT, socket: SOCKET, pid: process.pid, chromePid, browser: BROWSER_NAME, tabs }));
+    fs.writeFileSync(tmp, JSON.stringify({ port: PORT, socket: SOCKET, pid: process.pid, chromePid, browser: BROWSER_NAME, windowless, tabs }));
     fs.renameSync(tmp, STATE);
   }, 50);
 }
@@ -379,10 +547,15 @@ const tabOf = (tabId) => {
   return tab;
 };
 
+// Shown as it is by a panel that offers Show window without looking at
+// tabs.json. Agents get the service's fuller words (noWindowToHandOver there).
+const NO_WINDOW = "This page has no window: the agents' browser runs out of sight. Open the page in your own Chrome to see or use it.";
+
 // The page's window to the front, and the browser with it. Page.bringToFront
 // activates the app, except the first time after it started in the background
 // (open -g): then it takes a second ask (checked on Tinker Desk, 8 Nov 2026).
 async function bringForward(tab) {
+  if (windowless) throw new Error(NO_WINDOW);
   const session = await sessionFor(tab);
   await browserCall('Page.bringToFront', {}, session);
   await sleep(300);
@@ -513,10 +686,12 @@ const ops = {
   // not left behind as an empty tab with no id given back, and a fresh one is
   // tried, after restarting the browser if it updated itself underneath us.
   async open({ url, thread }) {
-    if (await updatedUnderneath()) await restartBrowser();
+    // Or it should have windows now and hasn't, or the other way round: not
+    // while pages are open, as agents may be working in them (reload does then).
+    if ((await updatedUnderneath()) || (!known.size && windowless === agentWindowWanted())) await restartBrowser();
     let tab;
     for (let attempt = 0; ; attempt++) {
-      const { targetId } = await browserCall('Target.createTarget', { url: 'about:blank', newWindow: true, background: true, width: WIDTH, height: HEIGHT });
+      const { targetId } = await newPage();
       const { targetInfos } = await browserCall('Target.getTargets');
       tab = track(targetInfos.find((t) => t.targetId === targetId));
       own(tab, thread);
@@ -553,7 +728,7 @@ const ops = {
   },
 
   // A small picture of the page for the Browser panel's list: a JPEG about
-  // `width` points wide. Works with the window covered.
+  // `width` points wide. Works with the window covered, or none.
   async still({ tabId, width = 480 }) {
     const session = await sessionFor(tabOf(tabId));
     const metrics = await browserCall('Page.getLayoutMetrics', {}, session, 5_000);
@@ -588,6 +763,7 @@ const ops = {
   // a payment), with any of the browser's own sheets on it.
   async handoff({ tabId }) {
     const tab = tabOf(tabId);
+    if (windowless) throw new Error(NO_WINDOW);
     tab.handoffs += 1;
     writeState();
     await bringForward(tab).catch((e) => log('bringToFront failed', e.message));
@@ -712,8 +888,8 @@ async function doRestart() {
     for (const m of [known, byTarget, sessions, sessionTarget, frameSessions]) m.clear();
     await connectChrome();
     chromePid = await browserPid();
-    (await browserCall('Target.getTargets')).targetInfos.forEach(track);
     writeState();
+    sayHello(); // it may have windows now, or none
   } finally {
     restarting = false;
   }
@@ -740,10 +916,12 @@ async function onService(msg) {
   }
 }
 
+const sayHello = () => post({ type: 'hello', instance: 'agent-chrome', email: null, name: 'agent', browser: BROWSER_NAME, version: 'agent', windowless });
+
 function connectService() {
   service = serviceLink({
-    onConnect(s) {
-      s.write(line({ type: 'hello', instance: 'agent-chrome', email: null, name: 'agent', browser: BROWSER_NAME, version: 'agent' }));
+    onConnect() {
+      sayHello();
       log('connected to service');
     },
     onMessage: onService,
@@ -788,11 +966,11 @@ if (other) {
 }
 await connectChrome().catch((e) => {
   log('failed to start:', e.message);
+  // For the service, which tells the agent that's waiting on us.
+  fs.writeFileSync(AGENT_START_ERROR, e.message, { mode: 0o600 });
   process.exit(1);
 });
 // For Threadbear, to hand the focus back when a page's popup takes it.
 chromePid = await browserPid();
-const { targetInfos } = await browserCall('Target.getTargets');
-targetInfos.forEach(track);
 writeState();
 connectService();

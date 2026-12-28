@@ -27,6 +27,17 @@ export function mainProfile() {
   }
 }
 
+// Whether the agents' browser has windows. It hasn't unless this file is there,
+// written by `browserbear agent-window on` (28 Dec 2026: a second browser on
+// the screen confused Mike). BROWSERBEAR_AGENT_WINDOW=1 or 0 overrides it.
+export const AGENT_WINDOW_FILE = path.join(HOME, 'agent-window');
+export function agentWindowWanted() {
+  const env = process.env.BROWSERBEAR_AGENT_WINDOW;
+  return env ? env !== '0' : fs.existsSync(AGENT_WINDOW_FILE);
+}
+// Why the agents' browser last failed to start, from its host for the service.
+export const AGENT_START_ERROR = path.join(HOME, 'agent', 'start-error.txt');
+
 export function encodeNative(msg) {
   const body = Buffer.from(JSON.stringify(msg));
   const head = Buffer.alloc(4);

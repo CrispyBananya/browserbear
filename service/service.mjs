@@ -11,7 +11,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HOME, LOGS, OUT, SOCKET, line, lineReader, mainProfile } from './wire.mjs';
+import { AGENT_START_ERROR, HOME, LOGS, OUT, SOCKET, line, lineReader, mainProfile } from './wire.mjs';
 import { createMarks } from './marks.mjs';
 import { domainOf, looksLikeEmail, menuProfiles, openByEmail, openByMenu } from './chrome.mjs';
 import { RefMap, compact, cut, diff, sameApartFromFocus } from './snapshot.mjs';
@@ -207,13 +207,25 @@ function ownChrome() {
   }
   return connected || seen.main === main ? main : null;
 }
-function notInAgentBrowser(tabId, url, main) {
+// windowless: there's nothing to bring forward, so --agent-browser is no way out.
+function notInAgentBrowser(tabId, url, main, windowless) {
   return new Error(
     `tab ${tabId} is in the agents' browser, and the user does their part in their own Chrome, never there: being sent to a second browser confuses them. ` +
       `Open the page there instead: browserbear open "${url}" --profile "${main}" (if that address is a sign-in step, open the page the job needs). They may be signed in already; ` +
       `if it still needs them, browserbear handoff <the new tab> --wait. Carry on with the job in that tab, as the two browsers don't share sign-ins, and close this one. ` +
-      `Only if the user asked to do this in the agents' browser, or their Chrome can't be reached, add --agent-browser.`,
+      (windowless
+        ? `The agents' browser has no window to hand over; only if the user asked to do this in it can they give it one: ${GIVE_WINDOWS}.`
+        : `Only if the user asked to do this in the agents' browser, or their Chrome can't be reached, add --agent-browser.`),
   );
+}
+const GIVE_WINDOWS = 'browserbear agent-window on, then browserbear reload --profile agent';
+// The agents' browser runs with no window, and the user has no Chrome with
+// BrowserBear in it to be sent to instead (or agents are kept out of it).
+function noWindowToHandOver(tabId) {
+  const own = agentOnlyOn()
+    ? 'agent-only is on, so agents have no other browser. '
+    : `Their own Chrome is the place for it, once BrowserBear is in it: ask them to add the extension to the profile they use (BrowserBear's README, Install) and run browserbear main-profile <its email>, then open the page with --profile <that email> and hand that tab over. `;
+  return new Error(`tab ${tabId} can't be handed to the user: it's in the agents' browser, which runs with no window, so there's nothing for them to see. ${own}${agentOnlyOn() ? 'Ask' : 'Or ask'} them to give the agents' browser real windows: ${GIVE_WINDOWS}`);
 }
 function notMain(want, main, known) {
   return new Error(
@@ -351,10 +363,15 @@ function agentHostGone() {
 let agentChrome = null;
 function startAgentChrome() {
   agentChrome ||= (async () => {
+    fs.rmSync(AGENT_START_ERROR, { force: true });
     spawn(process.execPath, [AGENT_HOST], { detached: true, stdio: 'ignore', cwd: HOME }).unref();
-    // 40 s: the host may first have to end a browser that updated itself
+    // 60 s: the host may first have to end a browser that updated itself
     // underneath it and won't quit, then start it again (agent/agent-host.mjs).
-    for (let i = 0; i < 400 && !profiles.has(AGENT_INSTANCE); i++) await sleep(100);
+    for (let i = 0; i < 600 && !profiles.has(AGENT_INSTANCE); i++) {
+      await sleep(100);
+      // It says why it gave up, so the agent needn't wait or go looking.
+      if (fs.existsSync(AGENT_START_ERROR)) throw new Error(fs.readFileSync(AGENT_START_ERROR, 'utf8'));
+    }
     if (!profiles.has(AGENT_INSTANCE)) throw new Error("the agent's Chrome didn't start; see agent/host.log in BrowserBear's folder");
   })().finally(() => {
     agentChrome = null; // a start that threw is tried again next time
@@ -3139,6 +3156,7 @@ async function handoffHint(tabId) {
   const signIn = await evaluate(tabId, SIGN_IN).catch(() => false);
   const main = signIn && tabOwner.get(tabId) === AGENT_INSTANCE && ownChrome();
   if (main) return `\n(this looks like a sign-in page. The user doesn't sign in here, in the agents' browser: open the page with --profile "${main}", their own Chrome, where they may be signed in already)`;
+  if (signIn && profiles.get(tabOwner.get(tabId))?.windowless) return `\n(this looks like a sign-in page, and the agents' browser has no window to show the user, so they can't sign in here. If the job needs it, browserbear handoff ${tabId} says what they can do instead)`;
   return signIn
     ? `\n(this looks like a sign-in page, in a window the user may not be looking at. If they have to sign in: browserbear handoff ${tabId} --wait)`
     : '';
@@ -3375,7 +3393,8 @@ const commands = {
       await wake(tab.tabId);
       await drawn(tab.tabId);
       const snap = await snapshot(tab.tabId);
-      const where = p.instance === AGENT_INSTANCE ? `the agents' browser (${p.browser || 'Helium'}), in a window behind the user's` : `${describe(p)}, in BrowserBear's own window`;
+      // Asked afresh: opening it may have restarted the browser with windows, or without.
+      const where = p.instance === AGENT_INSTANCE ? `the agents' browser (${p.browser || 'Helium'}), ${profiles.get(p.instance)?.windowless ? 'with no window, out of the user\'s sight' : "in a window behind the user's"}` : `${describe(p)}, in BrowserBear's own window`;
       return `opened tab ${tab.tabId} in ${where}\n${snap}${await handoffHint(tab.tabId)}`;
     } catch (e) {
       e.message = `opened tab ${tab.tabId} in ${describe(p)}, but couldn't look at it yet: ${e.message}`;
@@ -3742,7 +3761,12 @@ const commands = {
   },
 
   async show({ tab }) {
-    await call(await ownerOf(tab), 'show', { tabId: tab });
+    const p = await ownerOf(tab);
+    if (p.windowless) {
+      const own = ownChrome();
+      throw new Error(`tab ${tab} is in the agents' browser, which runs with no window, so there's nothing to bring forward. Nothing needs it: real clicks work there as it is, and browserbear shot ${tab} takes a picture. ${own ? `For the user to see or do something, open the page in their own Chrome with --profile "${own}" and run browserbear handoff <the new tab> --wait` : `For the user to see it, they can give the agents' browser windows: ${GIVE_WINDOWS}`}`);
+    }
+    await call(p, 'show', { tabId: tab });
     if (!bearTabs.has(tab)) return `tab ${tab} is at the front of its window`;
     const main = tabOwner.get(tab) === AGENT_INSTANCE && ownChrome();
     if (main) return `tab ${tab} is in the agents' browser, which the user doesn't work in. To have them do something, open the page with --profile "${main}" and hand that tab over`;
@@ -3761,8 +3785,10 @@ const commands = {
     const p = await ownerOf(tabId);
     if (own && p.instance === AGENT_INSTANCE) {
       const at = await call(p, 'tabs').then((tabs) => tabs.find((t) => t.tabId === tabId)?.url, () => null);
-      throw notInAgentBrowser(tabId, at || '<the page>', own);
+      throw notInAgentBrowser(tabId, at || '<the page>', own, p.windowless);
     }
+    // --agent-browser or not: with no window there's nothing to give them.
+    if (p.windowless) throw noWindowToHandOver(tabId);
     // Before it's marked: a handoff or claim left from before a restart would
     // otherwise look as fresh as this one. A link's tab found by an agent
     // having sent it there is looked for again: that was before the restart.
@@ -4320,7 +4346,7 @@ const server = net.createServer((conn) => {
           old.calls.end(`${describe(old)} reconnected`);
           old.conn.destroy();
         }
-        profile = { instance: msg.instance, email: msg.email, name: msg.name || known.name || menuNames.get(msg.email), menuName: menuNames.get(msg.email), dir: known.dir, browser: msg.browser, version: msg.version, extensionId: msg.extensionId, extensionName: msg.extensionName, conn };
+        profile = { instance: msg.instance, email: msg.email, name: msg.name || known.name || menuNames.get(msg.email), menuName: menuNames.get(msg.email), dir: known.dir, browser: msg.browser, windowless: !!msg.windowless, version: msg.version, extensionId: msg.extensionId, extensionName: msg.extensionName, conn };
         // A second hello on the same socket keeps the calls already out on it.
         const p = profile;
         profile.calls = old?.conn === conn ? old.calls : createCalls({ write: (m) => conn.write(line(m)), label: () => describe(profiles.get(p.instance) ?? p), nextId: () => nextId++, makeError: hostError });

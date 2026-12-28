@@ -8,7 +8,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { HOME, SOCKET, line, lineReader, MAIN_PROFILE_FILE, DEFAULT_MAIN_PROFILE, mainProfile } from './service/wire.mjs';
+import { HOME, SOCKET, line, lineReader, MAIN_PROFILE_FILE, DEFAULT_MAIN_PROFILE, mainProfile, AGENT_WINDOW_FILE, agentWindowWanted } from './service/wire.mjs';
 import { createHandoffWatch } from './service/handoff-wait.mjs';
 import { parse, argsFor, flagError } from './service/cli-args.mjs';
 
@@ -68,7 +68,8 @@ const USAGE = `browserbear: let agents use your real Chrome profiles
                                                 formats (AIza…, AQ.…, sk-…, ghp_…) are blanked in everything else
                                                 BrowserBear prints
   browserbear dialog <tab> accept|dismiss [text]
-  browserbear show <tab>                        bring a tab forward in its window (real clicks need it)
+  browserbear show <tab>                        bring a tab forward in its window (real clicks need it). Not in the
+                                                agents' browser, which has no windows and needs none for them
                                                 A tab behind another is hidden, and Chrome slows its timers, so
                                                 pages that draw on them load slowly. Every command wakes an agent's
                                                 tab without bringing anything forward; one of the user's own stays
@@ -111,6 +112,11 @@ both unless --user-tab, so only when they asked for it.
                                                 you never see the values. No login saved: handoff instead
   browserbear agent-only [on|off]               keep agents to the agents' own browser (--profile agent) and refuse
                                                 the user's own profiles. Off unless turned on
+  browserbear agent-window [on|off]             give the agents' own browser real windows (behind the user's), for a
+                                                site that won't work without. Off unless turned on: it runs with no
+                                                window and no Dock icon. Applies when it next has no pages open, or
+                                                at once with browserbear reload --profile agent, which loads its
+                                                open pages again. BROWSERBEAR_AGENT_WINDOW=1 or 0 overrides it
   browserbear main-profile [<email>]            the one Chrome profile the user keeps open (default ${DEFAULT_MAIN_PROFILE});
                                                 with an email, makes that the main one. For the user to set, not agents
 
@@ -123,8 +129,8 @@ If the main one isn't connected, BrowserBear opens it for you. It won't open any
 sign-in, open it in the main profile and hand it over (handoff --wait). Only when that login truly can't
 work there (Convex's Slack, which Okta signs out of the personal profile), add --open-profile to open
 that profile's window, and say why in your reply. --profile agent is the agents' own browser (Helium, else
-Chrome), with its own sign-ins, started when first asked for; fill only works there. It's for looking things
-up. A job that needs a sign-in, or a step from the user, goes in the main profile from the start.
+Chrome), with its own sign-ins, started when first asked for; fill only works there. It runs with no window, so
+nothing in it can be shown or handed to the user. It's for looking things up. A job that needs a sign-in, or a step from the user, goes in the main profile from the start.
 
 A flag's value goes after it or after =: --profile Work, --profile=Work. After a lone --, everything is
 text, flags too: browserbear type 12 e3 -- --not-a-flag`;
@@ -295,6 +301,18 @@ if (cmd === 'main-profile') {
   if (want) fs.mkdirSync(HOME, { recursive: true }), fs.writeFileSync(MAIN_PROFILE_FILE, `${want}\n`);
   const main = mainProfile();
   console.log(`main profile: ${main}${fs.existsSync(MAIN_PROFILE_FILE) ? '' : ' (the default)'}. Other profiles' windows open only with --open-profile`);
+} else if (cmd === 'agent-window') {
+  const want = pos[0];
+  if (want === 'on') fs.mkdirSync(HOME, { recursive: true }), fs.writeFileSync(AGENT_WINDOW_FILE, `turned on ${new Date().toISOString()}\n`);
+  else if (want === 'off') fs.rmSync(AGENT_WINDOW_FILE, { force: true });
+  else if (want !== undefined) {
+    console.error('browserbear: agent-window takes on or off');
+    process.exitCode = 1;
+  }
+  if (!process.exitCode) {
+    const how = want ? '. It changes over when it next has no pages open, or now with browserbear reload --profile agent' : '';
+    console.log(agentWindowWanted() ? `agent-window is on: the agents' browser has real windows, behind the user's${how}` : `agent-window is off: the agents' browser runs with no window${how}`);
+  }
 } else if (cmd === 'agent-only') {
   const want = pos[0];
   if (want === 'on') fs.mkdirSync(HOME, { recursive: true }), fs.writeFileSync(AGENT_ONLY, `turned on ${new Date().toISOString()}\n`);

@@ -153,27 +153,46 @@ It's [Helium](https://helium.computer) if it's installed, else Google Chrome
 (`agent/helium-profile` in BrowserBear's folder, or `agent/chrome-profile` for Google Chrome; a Google Chrome left on its port is closed first) and a debugging port on this Mac only.
 It stands in for the extension, so every command above works there.
 
-Each page gets a real window of its own, opened behind your windows without taking the
-focus. Agents keep working in it while it's covered.
+It runs with no window and no Dock icon, so there's no second browser on your screen
+(Chrome's `--headless=new`, started as the app's own program). Sites treat it as they do
+one with a window: most of those that refused it only did so because it called itself
+"HeadlessChrome", or because `navigator.webdriver` was true, as it is with a debugging
+port of 0. So it gives the name it has with a window, which a throwaway copy is asked for
+once per version, and uses a fixed port (28 Dec 2026: 18 of 20 everyday sites loaded from
+home, against 12 as it ships). `show`, `handoff` and `focus` refuse its pages, as there's
+nothing to bring forward, and say what to do instead. Clicks, screenshots and stills work
+as they are. `agent/tabs.json` has `windowless: true` on each page.
+
+`browserbear agent-window on` gives it real windows, for a site that won't work without.
+Each page then has a window of its own, opened behind yours without taking the focus, and
+agents keep working in it while it's covered. The switch is a file (`agent-window` in
+BrowserBear's folder; `BROWSERBEAR_AGENT_WINDOW=1` or `0` overrides it), and the browser
+changes over when an agent next opens a page with none open, or straight away with
+`browserbear reload --profile agent`. A running one that doesn't match, or that was
+updated on disk underneath, is asked to quit when its host starts. It gets to finish
+writing its profile before the new one opens the same folder, and the pages it had are
+loaded again under the same tab ids. What was typed in them, and sign-ins a site keeps
+only until the browser quits, are lost.
 
 You're never sent there to do something if you have BrowserBear in your main profile
 (`browserbear main-profile`), as being handed a page in a second browser is confusing.
 `handoff` refuses a page in the agents' browser and tells the agent to open it in your own
 Chrome, where you may be signed in already, and a link you click in Threadbear opens there
-too. `--agent-browser` overrides that, for when you ask for it. Without BrowserBear in your
-main profile, or with `agent-only` on, `handoff` brings the agents' window to the front,
-with any of the browser's own sheets (a passkey, a permission): you sign in once per
-account, there, and those sign-ins stay in that folder.
+too. With `agent-window on`, `--agent-browser` overrides that, for when you ask for it, and
+without BrowserBear in your main profile, or with `agent-only` on, `handoff` brings the
+agents' window to the front, with any of the browser's own sheets (a passkey, a
+permission): you sign in once per account, there, and those sign-ins stay in that folder.
 Threadbear's Browser panel lists a thread's pages with a still of each, and its Show
-window button brings one forward.
+window button brings one forward, if it has a window.
 
-Why Helium (checked 8 Nov 2026, Helium 0.21): Google's sign-in accepts it with scripted
+Why Helium (checked 8 Nov 2026, Helium 0.21, with windows): Google's sign-in accepts it with scripted
 input and the port open, as it does real Chrome (it rejects CEF and headless Chrome
 with "This browser or app may not be secure"). It's signed with Apple's passkey
 entitlement for browsers, so Touch ID passkeys work, which is why BrowserBear launches
 the installed app as it ships and never bundles or re-signs it. Unlike Google Chrome,
 it still takes `--load-extension`. It updates itself. 1Password's app doesn't connect to
-it; `browserbear fill` signs in from 1Password without that.
+it; `browserbear fill` signs in from 1Password without that. It types into the page over
+the debugging port, so it doesn't need a window, and 1Password's own prompt asks you.
 
 Not yet: frames from other origins in `probe`. Any program on this Mac can reach
 the debugging port, even one running as another user (BrowserBear's socket is open only
@@ -197,7 +216,7 @@ query) and titles of agents' tabs are kept for two days in `seen-tabs.json`, and
 agents' browser lists its open pages in `agent/tabs.json`.
 Stills stay in memory.
 
-`browserbear handoff <tab>` on a page in the agents' browser (when it's allowed, above) also asks Threadbear to
+`browserbear handoff <tab>` on a page in the agents' browser (when it has windows and it's allowed, above) also asks Threadbear to
 show the thread's Browser panel (without switching the thread you're on), as that
 browser has no pill in the page; the panel's Done button finishes `handoff --wait`.
 

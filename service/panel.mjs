@@ -60,7 +60,7 @@ export function createPanel({ home, profiles, call, mark, handed = () => false, 
         const m = mark(own.tabId) || {};
         out.push({ tabId: own.tabId, url: tab.url, title: tab.title, status: tab.status, thread: own.thread, openedAt: own.openedAt,
           handoffs: own.handoffs, handoffAt: own.handoffAt, profile: p.instance, profileName: p.name || p.dir || p.instance.slice(0, 8),
-          profileEmail: p.email, bridge: p.instance !== AGENT, state: m.state, action: m.action, finish: m.finish });
+          profileEmail: p.email, bridge: p.instance !== AGENT, windowless: !!p.windowless, state: m.state, action: m.action, finish: m.finish });
       }
       return out;
     }));
@@ -106,9 +106,12 @@ export function createPanel({ home, profiles, call, mark, handed = () => false, 
     return taking;
   }
 
-  // Show window: the page's real window comes to the front.
+  // Show window: the page's real window comes to the front. The agents' browser
+  // has none unless it's been given them, which state() says as `windowless`
+  // so the button needn't be offered.
   async function show(thread, { tab, profile: instance }) {
     const { own, profile } = ownTab(thread, tab, instance);
+    if (profile.windowless) throw new Error("This page has no window: the agents' browser runs out of sight. Open the page in your own Chrome to see or use it.");
     await call(profile, 'focus', { tabId: own.tabId }, 10_000);
     return {};
   }
