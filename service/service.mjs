@@ -11,8 +11,8 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AGENT_START_ERROR, HOME, LOGS, OUT, SOCKET, line, lineReader, mainProfile } from './wire.mjs';
-import { MAC, needsMac, runningScript } from './platform.mjs';
+import { AGENT_START_ERROR, HOME, LOGS, MAIN_PROFILE_FILE, OUT, SOCKET, line, lineReader, mainProfile } from './wire.mjs';
+import { MAC, agentHosts, needsMac } from './platform.mjs';
 import { createMarks } from './marks.mjs';
 import { domainOf, looksLikeEmail, menuProfiles, openByEmail, openByMenu } from './chrome.mjs';
 import { RefMap, compact, cut, diff, sameApartFromFocus } from './snapshot.mjs';
@@ -173,7 +173,7 @@ const quoted = (names) => names.map((n) => `"${n}"`).join(', ');
 // in as the wrong person (James interview, 3 Nov). Being sent back to say it
 // properly costs one try; the wrong account can cost a lot more.
 // Also by the "Name (email)" BrowserBear itself prints in its lists and errors,
-// since agents copy that back (5 Nov: "Michael (mike.cann@gmail.com)" was
+// since agents copy that back (5 Nov: "Michael (<his email>)" was
 // refused by the very error that listed it). It's still the whole of one.
 const printed = (p) => (p.name && p.email ? `${p.name} (${p.email})` : null);
 // A profile not signed in to Chrome has no name BrowserBear can learn: it goes
@@ -197,11 +197,12 @@ function mainLabel(main, known) {
 }
 // The user's own Chrome, for a step only they can do: the main profile's name
 // when it's connected, or has been (closed for now, `open` opens it). Null when
-// agents have only their own browser: agent-only, or no extension in the main
-// profile. Being sent into Helium to do things confused Mike (28 Dec 2026).
+// agents have only their own browser: agent-only, no main profile set, or no
+// extension in it. Being sent into Helium to do things confused Mike (28 Dec 2026).
 function ownChrome() {
   if (agentOnlyOn()) return null;
   const main = mainProfile();
+  if (!main) return null;
   const connected = [...profiles.values()].some((p) => p.instance !== AGENT_INSTANCE && isCalled(p, main.toLowerCase()));
   if (connected && seen.main !== main) {
     seen.main = main;
@@ -230,6 +231,12 @@ function noWindowToHandOver(tabId) {
   return new Error(`tab ${tabId} can't be handed to the user: it's in the agents' browser, which runs with no window, so there's nothing for them to see. ${own}${agentOnlyOn() ? 'Ask' : 'Or ask'} them to give the agents' browser real windows: ${GIVE_WINDOWS}`);
 }
 function notMain(want, main, known) {
+  if (!main) {
+    return new Error(
+      `"${want}" has no Chrome window open, and BrowserBear won't open one for it unasked. Leave --profile out to work in the agents' own browser, which is signed out. ` +
+        `If the job needs the user's sign-ins, ask them to open that profile, or run this again with --open-profile and say why in your reply. If it's the one they keep open, browserbear main-profile <its email> lets BrowserBear open it by itself.`,
+    );
+  }
   return new Error(
     `"${want}" has no Chrome window open, and BrowserBear won't open one for it: the user keeps just one Chrome profile open, ${mainLabel(main, known)}, ` +
       `as windows from several at once confuse them. Use --profile ${main} instead; if the site needs a sign-in there, open it and run browserbear handoff <tab> --wait so they sign in there once. ` +
@@ -305,8 +312,8 @@ async function findProfile(want, { open = false } = {}) {
   // Only the main profile's window is opened unasked: windows of several
   // profiles at once confused Mike (19 Dec 2026). Another needs --open-profile.
   const main = mainProfile();
-  const m = main.toLowerCase();
-  const isMain = [w, email, ...listed.flatMap((p) => [p.name, p.email, p.dir])].some((v) => v?.toLowerCase() === m) || (named && menuNameOf(main) === named);
+  const m = main?.toLowerCase();
+  const isMain = main && ([w, email, ...listed.flatMap((p) => [p.name, p.email, p.dir])].some((v) => v?.toLowerCase() === m) || (named && menuNameOf(main) === named));
   if (!open && !isMain) throw notMain(want, main, known);
   // Opened a moment ago and nothing connected: another window won't help.
   const key = email || named;
@@ -356,7 +363,7 @@ const AGENT_HOST = process.env.BROWSERBEAR_AGENT_HOST || path.join(path.dirname(
 // it. Then there's nothing to wait for, as there is on first use.
 function agentHostGone() {
   try {
-    return !runningScript(AGENT_HOST).length;
+    return !agentHosts(AGENT_HOST, HOME).length;
   } catch {
     return false; // can't tell, so wait as before
   }
@@ -366,7 +373,7 @@ let agentChrome = null;
 function startAgentChrome() {
   agentChrome ||= (async () => {
     fs.rmSync(AGENT_START_ERROR, { force: true });
-    spawn(process.execPath, [AGENT_HOST], { detached: true, stdio: 'ignore', cwd: HOME }).unref();
+    spawn(process.execPath, [AGENT_HOST, HOME], { detached: true, stdio: 'ignore', cwd: HOME }).unref();
     // 60 s: the host may first have to end a browser that updated itself
     // underneath it and won't quit, then start it again (agent/agent-host.mjs).
     for (let i = 0; i < 600 && !profiles.has(AGENT_INSTANCE); i++) {
@@ -531,6 +538,13 @@ const seen = (() => {
     return { tabs: new Map(), drops: new Map(), starts: new Map(), taken: new Map(), main: null };
   }
 })();
+// Until 28 Dec 2026 BrowserBear came with a main profile of its own, so someone
+// using it never had to say which was theirs. The one it was working with is
+// kept as if they had. Only with no file: one that's empty is them wanting none.
+if (seen.main && !fs.existsSync(MAIN_PROFILE_FILE)) {
+  fs.writeFileSync(MAIN_PROFILE_FILE, `${seen.main}\n`);
+  log('main profile set to the one in use before,', seen.main);
+}
 let seenTimer = null;
 // now: a profile dropping, which the service may restart a moment after
 // (Chrome's crash on 19 Nov came a second before a code change).
@@ -884,7 +898,7 @@ async function refusal(p, tabId) {
 // with canceled_by_user. A tab can't take it when it already has a bar with the
 // same words (Chrome's InfoBarManager refuses a duplicate), and the words are
 // the extension's name: so a second copy of BrowserBear (the Web Store's 0.3.8
-// in mike@cannstudios.co next to the unpacked one everywhere else, a different
+// in one profile next to the unpacked one everywhere else, a different
 // extension id) cut off every attach the other made for as long as it was
 // debugging a tab of its own. The Browser panel showing that copy's tab kept
 // it debugging, and so every read in the other profiles failed for an hour
@@ -3315,9 +3329,11 @@ const commands = {
     const connected = [...profiles.values()];
     const known = chromeProfiles();
     // The main profile (service/wire.mjs) is marked, as the one to use.
-    const m = mainProfile().toLowerCase();
-    const main = (list) => (list.some((v) => v?.toLowerCase() === m) ? ' (main)' : '');
-    const mainHint = `(The main profile, ${mainProfile()}, is the one the user keeps open and the one to use. Another that isn't connected opens only with --open-profile, when a sign-in truly can't work in the main one.)`;
+    const m = mainProfile()?.toLowerCase();
+    const main = (list) => (m && list.some((v) => v?.toLowerCase() === m) ? ' (main)' : '');
+    const mainHint = m
+      ? `(The main profile, ${mainProfile()}, is the one the user keeps open and the one to use. Another that isn't connected opens only with --open-profile, when a sign-in truly can't work in the main one.)`
+      : `(No main profile is set, so commands without --profile use the agents' own browser, and these are used only when named with --profile. The user can set theirs: browserbear main-profile <email>)`;
     if (!known) {
       // Chrome's Profiles menu still says which profiles exist.
       const menu = await menuProfiles();
@@ -3326,7 +3342,7 @@ const commands = {
       const unmatched = names.filter((n) => !connected.some((p) => p.menuName === n));
       return withTwins([
         ...connected.map((p) => `● ${describe(p)}${main([p.name, p.menuName, p.email, p.dir])}`),
-        ...unmatched.map((n) => `○ ${n}${main([n]) || (menuNameOf(m) === n ? ' (main)' : '')}`),
+        ...unmatched.map((n) => `○ ${n}${main([n]) || (m && menuNameOf(m) === n ? ' (main)' : '')}`),
         unmatched.length
           ? `(○ is in Chrome's Profiles menu but not matched to a connected profile: BrowserBear only learns a connected profile's email, so it may be one of the ● above. \`--profile "<name>" --open-profile\` opens it.)`
           : Array.isArray(menu) ? null : `(BrowserBear couldn't read Chrome's Profiles menu: ${menu.error}. \`--profile <email> --open-profile\` still opens a profile that isn't connected.)`,
@@ -3413,7 +3429,7 @@ const commands = {
   // Find one of Mike's own tabs by a bit of its URL or title.
   // Or by its id, to take on a tab the user asked an agent to work in.
   async claim(args) {
-    const { match, profile, thread, userTab, openProfile } = args;
+    const { match, profile, thread, userTab, openProfile, byDefault } = args;
     const m = String(match ?? '').trim();
     // An empty match is in every address.
     if (!m) throw new Error("claim needs part of a tab's address or title, or its id");
@@ -3429,7 +3445,9 @@ const commands = {
     // title, or `claim <id>` (which the refusals suggest) could never pick one.
     const byId = hits.filter(({ t }) => String(t.tabId) === m);
     if (byId.length) hits = byId;
-    if (!hits.length) throw new Error(`no open tab matches "${m}"`);
+    // Only the agents' browser was looked in, so say where the rest are.
+    const others = byDefault && !agentOnlyOn() ? [...profiles.values()].filter((p) => p.instance !== AGENT_INSTANCE) : [];
+    if (!hits.length) throw new Error(`no open tab matches "${m}"${others.length ? ` in the agents' browser. To look in the user's own Chrome, name the profile: --profile "${others.map((p) => p.email || describe(p)).join('" or "')}"` : ''}`);
     if (hits.length > 1) {
       return `several tabs match; pick one by id${byId.length ? ' and --profile (two profiles have a tab with that id)' : ''}:\n${hits.map(({ p, t }) => `  ${t.tabId} [${describe(p)}] ${redact(t.title).slice(0, 60)} <${redact(t.url).slice(0, 100)}>`).join('\n')}`;
     }
@@ -3961,7 +3979,7 @@ const commands = {
 };
 
 // Two BrowserBear extensions in one Chrome profile (the Web Store's 0.3.8 next
-// to the unpacked one in mike@gangbusters.io, 19 Nov 2026) both say hello and
+// to the unpacked one, 19 Nov 2026) both say hello and
 // both answer for the same tabs. Each keeps its own BrowserBear window, so
 // which tabs are agents' depends on which copy is asked, and moving tabs
 // between them broke more than it fixed (two reviews' worth). So they're only
@@ -4241,8 +4259,9 @@ async function onClientMessage(conn, msg) {
     args = { ...(msg.args || {}), thread: msg.thread };
     // Left as text when it isn't a number: handoff also takes a URL.
     if (/^\d+$/.test(String(args.tab))) args.tab = Number(args.tab);
-    // On Linux the agents' browser is the only one.
-    if (!MAC && PICKS_BROWSER.has(msg.cmd)) args.profile ||= 'agent';
+    // Until the user has said which Chrome profile agents may use without being
+    // told to, that's none of them. On Linux there are none.
+    if (PICKS_BROWSER.has(msg.cmd) && !args.profile && (!MAC || !mainProfile())) args.profile = args.byDefault = 'agent';
     // reload with no profile only reloads the extension where it's running.
     if (agentOnlyOn() && !['status', 'profiles'].includes(msg.cmd) && !(msg.cmd === 'reload' && !args.profile)) await keepToAgentChrome(msg.cmd, args);
     let owner = null;

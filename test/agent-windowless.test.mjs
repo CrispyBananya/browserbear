@@ -177,3 +177,17 @@ test('agent-window is off unless turned on, and the environment overrides it', {
   assert.match(await browserbear('agent-window', 'off'), /is off/);
   assert.match(given('1'), /is on/);
 });
+
+// Tests run beside each other, and beside the BrowserBear in use on this Mac.
+test("another folder's agents' browser isn't taken for this one's", { skip }, async (t) => {
+  const { url } = await site(t);
+  const [a, b] = [await startAgentBear(t), await startAgentBear(t)];
+  await a.browserbear('open', url, '--profile', 'agent');
+  assert.match(await b.browserbear('open', url, '--profile', 'agent'), /^opened tab/);
+  assert.equal(a.browsers().length, 1);
+  assert.equal(b.browsers().length, 1);
+  // And only one is started for each: a second copy leaves.
+  const again = spawn(process.execPath, [path.join(root, 'agent', 'agent-host.mjs'), a.home], { env: a.env, stdio: 'ignore' });
+  await new Promise((r) => again.once('exit', r));
+  assert.match(a.log(), new RegExp(`another host is running, pid ${a.tabsFile().pid} `));
+});

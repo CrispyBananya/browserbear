@@ -32,9 +32,9 @@ browserbear CLI (or Threadbear)
   Chrome's Profiles menu ("Michael (convex.dev)") still work, and
   `browserbear profiles` lists the menu's profiles too.
 - A profile with no Chrome window open has no extension running, so it isn't
-  connected. One profile is the main one, the one you keep open (`mike.cann@gmail.com`
-  unless `browserbear main-profile <email>` says otherwise; it's kept in `main-profile`
-  in BrowserBear's folder): ask for that, or any profile that's connected, and it works.
+  connected. One profile can be the main one, the one you keep open: set it with
+  `browserbear main-profile <email>` (it's kept in `main-profile` in BrowserBear's folder,
+  and `none` unsets it). Then ask for that, or any profile that's connected, and it works.
   If the main one has no window, BrowserBear opens one (by email with Chrome's
   `--profile-email`, or by name from the Profiles menu, which needs Accessibility),
   waits for it to connect and carries on. It won't pop up any other profile's window by
@@ -145,6 +145,18 @@ browserbear CLI (or Threadbear)
   only starts editing a cell on a keydown, which inserted text hasn't got, so the text
   sat in its hidden cell editor and Enter left the cell empty.
 
+## Which browser agents use
+
+To start with, a browser of their own, signed out and out of sight (below): `open`, `tabs`
+and `claim` with no `--profile` go there, and your own Chrome profiles are used only when
+a command names one with `--profile`. That needs no extension.
+
+To let agents use the Chrome profile you keep open, with your sign-ins, add the extension
+to it and run `browserbear main-profile <its email>`. Agents then name the profile they
+want each time (a command with none uses the one that's connected, or says which there are
+if it's several), what needs you is handed to you there, and BrowserBear opens it if it's
+closed. `browserbear main-profile` says which it is.
+
 ## The agents' own browser
 
 `--profile agent` works in a browser of the agents' own instead of one of your
@@ -245,7 +257,12 @@ found afterwards, `~/.local/bin` isn't on your PATH: add
 `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` and open a new terminal.
 The installer pins the `node` it found, so run it again after switching Node versions.
 
-Then add the extension to each Chrome profile you want agents to use. The Chrome Web
+That's all agents need to look things up: they use [a browser of their own](#which-browser-agents-use),
+[Helium](https://helium.computer) if you have it, else Google Chrome with a profile of its
+own, with no window. Try it with `browserbear open https://example.com`.
+
+For jobs that need your sign-ins, add the extension to each Chrome profile you want agents
+to use, then say which one you keep open: `browserbear main-profile <its email>`. The Chrome Web
 Store listing is live (unlisted): `./scripts/install.sh --store` makes Chrome offer it in
 every profile, and each one asks you once. The store build can be a few versions behind
 this repo, so to get fixes first, load it unpacked instead: `chrome://extensions`, turn

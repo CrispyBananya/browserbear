@@ -23,7 +23,7 @@ function connect() {
     'data',
     lineReader((msg) => {
       if (msg.id === undefined) return;
-      const result = msg.op === 'tabs' ? [] : msg.op === 'open' ? { tabId: 1001, url: msg.args.url, title: 'Opened', active: true, agent: true, bear: true } : msg.op === 'cdp' ? {} : true;
+      const result = msg.op === 'tabs' ? [] : msg.op === 'open' ? { tabId: 1001, url: msg.args.url, title: 'Opened', active: true, agent: true, bear: true } : msg.op === 'cdp' ? { nodes: [{ nodeId: '1', role: { value: 'RootWebArea' } }] } : true;
       sock.write(line({ id: msg.id, ok: true, result }));
     }),
   );

@@ -36,7 +36,7 @@ else console.log('');
     if (op === 'cdp' && args.method === 'Page.getLayoutMetrics') return { cssVisualViewport: { pageX: 0, pageY: 0, clientWidth: 1280, clientHeight: 800 } };
     if (op === 'cdp' && args.method === 'Page.captureScreenshot') { calls.screenshot++; return { data: 'c2hvdA==' }; }
     throw new Error(`unexpected ${op} ${args?.method || ''}`);
-  }, { BROWSERBEAR_TB: fake, THREADBEAR_THREAD_ID: 'thread-one' });
+  }, { BROWSERBEAR_TB: fake, THREADBEAR_THREAD_ID: 'thread-one' }, { main: null });
   const rpc = (cmd, args = {}, thread = 'thread-one') => new Promise((resolve, reject) => {
     const conn = net.createConnection(path.join(bear.home, 'browserbear.sock'));
     let buffer = '';

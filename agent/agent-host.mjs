@@ -27,7 +27,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { MAC, argsOf, programOf, runningScript } from '../service/platform.mjs';
+import { MAC, agentHosts, argsOf, programOf } from '../service/platform.mjs';
 import { AGENT_START_ERROR, HOME, SOCKET, agentWindowWanted, line, serviceLink } from '../service/wire.mjs';
 
 export const DIR = path.join(HOME, 'agent');
@@ -773,7 +773,7 @@ const ops = {
   // 2026). The new one adopts the browser as it is, and its tabs keep their
   // ids (tab-ids.json). It doesn't take this one, its parent, for a second host.
   async reload() {
-    spawn(process.execPath, [fileURLToPath(import.meta.url)], { detached: true, stdio: 'ignore', cwd: HOME }).unref();
+    spawn(process.execPath, [fileURLToPath(import.meta.url), HOME], { detached: true, stdio: 'ignore', cwd: HOME }).unref();
     setTimeout(() => process.exit(0), 100);
     return true;
   },
@@ -964,7 +964,7 @@ function connectService() {
 // this (reload's handover) doesn't count.
 function otherHost() {
   try {
-    return runningScript(fileURLToPath(import.meta.url)).find((pid) => pid !== process.pid && pid !== process.ppid) ?? null;
+    return agentHosts(fileURLToPath(import.meta.url), HOME).find((pid) => pid !== process.pid && pid !== process.ppid) ?? null;
   } catch {}
   return null;
 }

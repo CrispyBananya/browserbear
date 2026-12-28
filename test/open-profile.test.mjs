@@ -13,7 +13,7 @@ import { startBear } from './harness.mjs';
 const NO_LOCAL_STATE = '/nonexistent/Local State';
 const MENU = 'Michael|Michael (convex.dev)=mike@convex.dev|Mike (gangbusters.io)=mike@gangbusters.io|Ghost (nobear.dev)';
 
-async function bear(t, env = {}) {
+async function bear(t, env = {}, { main = 'main@example.com' } = {}) {
   const log = path.join(fs.mkdtempSync('/tmp/browserbear-ctl-'), 'calls');
   t.after(() => fs.rmSync(path.dirname(log), { recursive: true, force: true }));
   const bear = await startBear(t, ({ op, args }) => {
@@ -27,7 +27,7 @@ async function bear(t, env = {}) {
     FAKE_MENU: MENU,
     FAKE_CTL_LOG: log,
     ...env,
-  });
+  }, { main });
   const calls = () => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').filter((l) => !l.startsWith('menu')) : []);
   return { ...bear, calls };
 }
@@ -63,16 +63,16 @@ test("profiles lists the menu's profiles that aren't connected", async (t) => {
   assert.match(out, /○ Michael \(convex\.dev\)/);
   assert.match(out, /○ Mike \(gangbusters\.io\)/);
   assert.match(out, /--profile "<name>" --open-profile` opens it/);
-  assert.match(out, /The main profile, mike\.cann@gmail\.com, is the one the user keeps open/);
+  assert.match(out, /The main profile, main@example\.com, is the one the user keeps open/);
 });
 
 test("another profile isn't opened unless asked with --open-profile; the main one, or one that's connected, is", async (t) => {
   const { browserbear, calls } = await bear(t);
   const stderr = (p) => p.then(() => assert.fail('expected an error'), (e) => e.stderr);
-  // Not the main profile (mike.cann@gmail.com unless set), so nothing opens.
+  // Not the main profile (main@example.com), so nothing opens.
   const err = await stderr(browserbear('open', 'https://slack.com/', '--profile', 'mike@convex.dev'));
-  assert.match(err, /"mike@convex\.dev" has no Chrome window open, and BrowserBear won't open one for it: the user keeps just one Chrome profile open, mike\.cann@gmail\.com/);
-  assert.match(err, /Use --profile mike\.cann@gmail\.com instead.*handoff <tab> --wait.*Okta.*run this again with --open-profile, and say why in your reply/s);
+  assert.match(err, /"mike@convex\.dev" has no Chrome window open, and BrowserBear won't open one for it: the user keeps just one Chrome profile open, main@example\.com/);
+  assert.match(err, /Use --profile main@example\.com instead.*handoff <tab> --wait.*Okta.*run this again with --open-profile, and say why in your reply/s);
   await assert.rejects(browserbear('tabs', '--profile', 'Mike (gangbusters.io)'), /won't open one for it/);
   assert.deepEqual(calls(), []);
 
@@ -84,7 +84,7 @@ test("another profile isn't opened unless asked with --open-profile; the main on
   assert.match(await browserbear('tabs', '--profile', 'me@example.com'), /me@example\.com/);
 
   // The main profile opens unasked, by email or by the name it's set to.
-  assert.match(await browserbear('main-profile'), /main profile: mike\.cann@gmail\.com \(the default\)/);
+  assert.match(await browserbear('main-profile'), /main profile: main@example\.com\./);
   assert.match(await browserbear('main-profile', 'Mike (gangbusters.io)'), /main profile: Mike \(gangbusters\.io\)\./);
   assert.match(await browserbear('tabs', '--profile', 'Mike (gangbusters.io)'), /mike@gangbusters\.io/);
   assert.deepEqual(calls(), ['email mike@convex.dev', 'click Mike (gangbusters.io)']);

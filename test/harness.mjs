@@ -13,11 +13,13 @@ import { encodeNative, line, lineReader, nativeReader } from '../service/wire.mj
 export const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const run = promisify(execFile);
 
-export async function startBear(t, onOp, extraEnv = {}, { instance = 'inst-1', email = 'me@example.com' } = {}) {
+export async function startBear(t, onOp, extraEnv = {}, { instance = 'inst-1', email = 'me@example.com', main = email } = {}) {
   // Short path: Unix socket paths are capped at 104 bytes on macOS.
   const home = fs.mkdtempSync(path.join('/tmp', 'browserbear-'));
   const localState = path.join(home, 'Local State');
   fs.writeFileSync(localState, JSON.stringify({ profile: { info_cache: { 'Profile 2': { name: 'Work', user_name: 'me@example.com' } } } }));
+  // Set up as someone using their own Chrome has it. main: null is a fresh install.
+  if (main) fs.writeFileSync(path.join(home, 'main-profile'), `${main}\n`);
   // No real Threadbear: tests that want one pass a fake tb and a thread id.
   // A fake Chrome too, so a profile that isn't connected never opens a window
   // in the real one. Its Profiles menu is empty unless a test sets FAKE_MENU.
@@ -28,6 +30,11 @@ export async function startBear(t, onOp, extraEnv = {}, { instance = 'inst-1', e
     BROWSERBEAR_CHROME_CTL: path.join(root, 'test', 'fakes', 'chrome-ctl.mjs'),
     BROWSERBEAR_TB: '',
     THREADBEAR_THREAD_ID: '',
+    // Nor the real agents' browser, on its real port, for a command that names
+    // no profile: startAgentBear is for that, with a port of its own.
+    BROWSERBEAR_AGENT_HOST: path.join(root, 'test', 'fakes', 'agent-host.mjs'),
+    BROWSERBEAR_AGENT_APP: '/nonexistent/No Browser.app',
+    BROWSERBEAR_AGENT_PORT: '9',
     ...extraEnv,
   };
 
@@ -138,7 +145,7 @@ export async function startAgentBear(t, onOp = ({ op }) => (op === 'tabs' ? [] :
     }
   });
   const port = await freePort();
-  bear = await startBear(t, onOp, { BROWSERBEAR_AGENT_APP: AGENT_APP, BROWSERBEAR_AGENT_PORT: String(port), BROWSERBEAR_AGENT_FLAGS: NO_KEYCHAIN, BROWSERBEAR_AGENT_WINDOW: '', ...extraEnv });
+  bear = await startBear(t, onOp, { BROWSERBEAR_AGENT_HOST: '', BROWSERBEAR_AGENT_APP: AGENT_APP, BROWSERBEAR_AGENT_PORT: String(port), BROWSERBEAR_AGENT_FLAGS: NO_KEYCHAIN, BROWSERBEAR_AGENT_WINDOW: '', ...extraEnv }, { main: null });
   const rpc = (cmd, args = {}, thread = 'thread-one') => new Promise((resolve, reject) => {
     const conn = net.createConnection(path.join(bear.home, 'browserbear.sock'));
     conn.on('connect', () => conn.write(line({ id: 1, cmd, args, thread })));

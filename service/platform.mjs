@@ -3,6 +3,7 @@
 // agents' own browser, signed out and with no window.
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 export const MAC = process.platform === 'darwin';
@@ -65,8 +66,14 @@ export function programOf(pid) {
   }
 }
 
-// Processes that are Node running this very file, not an editor that has it open.
-export function runningScript(file) {
-  const running = new RegExp(`^(?:.*/)?node\\s+${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
+// The agents' browser's hosts for this BrowserBear folder: Node running that
+// very file, not an editor that has it open. They're started with the folder as
+// their argument, since a test's host, with a folder of its own, was taken for
+// the one the service was waiting on. One without is from before that (or its
+// reload), when there was only the usual folder.
+export function agentHosts(file, home) {
+  const literal = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const usual = home === homeFor({ env: { ...process.env, BROWSERBEAR_HOME: '' }, homedir: os.homedir() });
+  const running = new RegExp(`^(?:.*/)?node\\s+${literal(file)}(?:\\s+${literal(home)})${usual ? '?' : ''}$`);
   return processes().filter(({ args }) => running.test(args)).map(({ pid }) => pid);
 }

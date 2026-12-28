@@ -79,3 +79,4 @@ chmod 755 "$root/cli.mjs"
 echo "Installed. Native host: $hosts/dev.browserbear.host.json"
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "~/.local/bin isn't on your PATH, so add it to use \`browserbear\`: echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.zshrc" ;; esac
 [ "${1:-}" = "--store" ] || echo "Add the extension to each profile: rerun with --store to have Chrome offer the Web Store build, or load $root/extension unpacked for the newest (chrome://extensions, Developer mode, Load unpacked)."
+echo "Agents use a browser of their own, signed out, until you say which Chrome profile they may use: browserbear main-profile <its email>"

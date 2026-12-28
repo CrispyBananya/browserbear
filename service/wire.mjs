@@ -17,14 +17,16 @@ export const OUT = path.join(HOME, 'out'); // screenshots and page dumps
 // profiles at once kept confusing Mike). Another profile that isn't
 // connected is refused rather than opened, unless the agent asks with
 // --open-profile. Its email (or whole name) is in this file, written by
-// `browserbear main-profile <email>`; without the file it's Mike's.
+// `browserbear main-profile <email>`. Null until the user has said which:
+// then agents work in their own browser, and the user's Chrome only when a
+// command names a profile. (It was Mike's own email until 28 Dec 2026, a
+// profile nobody else has.)
 export const MAIN_PROFILE_FILE = path.join(HOME, 'main-profile');
-export const DEFAULT_MAIN_PROFILE = 'mike.cann@gmail.com';
 export function mainProfile() {
   try {
-    return fs.readFileSync(MAIN_PROFILE_FILE, 'utf8').trim() || DEFAULT_MAIN_PROFILE;
+    return fs.readFileSync(MAIN_PROFILE_FILE, 'utf8').trim() || null;
   } catch {
-    return DEFAULT_MAIN_PROFILE;
+    return null;
   }
 }
 

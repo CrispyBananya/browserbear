@@ -9,7 +9,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { HOME, OUT, SOCKET, line, lineReader, MAIN_PROFILE_FILE, DEFAULT_MAIN_PROFILE, mainProfile, AGENT_WINDOW_FILE, agentWindowWanted } from './service/wire.mjs';
+import { HOME, OUT, SOCKET, line, lineReader, MAIN_PROFILE_FILE, mainProfile, AGENT_WINDOW_FILE, agentWindowWanted } from './service/wire.mjs';
 import { needsMac } from './service/platform.mjs';
 import { createHandoffWatch } from './service/handoff-wait.mjs';
 import { parse, argsFor, flagError } from './service/cli-args.mjs';
@@ -17,11 +17,15 @@ import { parse, argsFor, flagError } from './service/cli-args.mjs';
 // ~ for the user's folder, as they'd write it.
 const DOWNLOADS = path.join(OUT, 'downloads').replace(new RegExp(`^${os.homedir().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=/)`), '~');
 
-const USAGE = `browserbear: let agents use your real Chrome profiles
+const USAGE = `browserbear: let agents use the web, in a browser of their own or your real Chrome profiles
+
+Which browser: until the user sets their main Chrome profile, open, tabs and claim with no --profile use the
+agents' own browser, signed out and out of sight, and the user's profiles are used only when named with
+--profile. browserbear main-profile says whether one is set. Once it is, always say which with --profile.
 
   browserbear profiles                          Chrome profiles, and which have BrowserBear connected
   browserbear tabs [--profile p]                open tabs, with ids. The user's own say (the user's)
-  browserbear open <url> --profile p [--id]     --id: print only the new tab's id. Use that id from then on,
+  browserbear open <url> [--profile p] [--id]   --id: print only the new tab's id. Use that id from then on,
                                                 never a grep of tabs: the user may have the same page open
   browserbear claim <text|tab> [--profile p]    find one of the user's open tabs by URL, title or id, to work in
   browserbear snap <tab> [--full]               what's on the page (a diff after the first look). Plain elements
@@ -123,21 +127,22 @@ both unless --user-tab, so only when they asked for it.
                                                 window and no Dock icon. Applies when it next has no pages open, or
                                                 at once with browserbear reload --profile agent, which loads its
                                                 open pages again. BROWSERBEAR_AGENT_WINDOW=1 or 0 overrides it
-  browserbear main-profile [<email>]            the one Chrome profile the user keeps open (default ${DEFAULT_MAIN_PROFILE});
-                                                with an email, makes that the main one. For the user to set, not agents
+  browserbear main-profile [<email>|none]       the one Chrome profile the user keeps open and lets agents use, if
+                                                they've set one; with an email, makes that the main one. For the
+                                                user to set, not agents
 
 A profile is its whole Chrome name, email or folder, in any case: "Work", "you@company.com", "Default",
 "Profile 2". Part of a name doesn't count: you get the candidates back, and an error if two profiles share it.
 open and tabs print the profile they actually used. Folders need Chrome's profile list, which macOS can block;
 names also work from Chrome's Profiles menu. browserbear profiles shows what works, and marks the main one.
-The user keeps one Chrome profile open, the main one: use it, or any profile that's already connected (●).
+With a main profile set, that's the one the user keeps open: use it, or any profile that's already connected (●).
 If the main one isn't connected, BrowserBear opens it for you. It won't open any other: if a site needs a
 sign-in, open it in the main profile and hand it over (handoff --wait). Only when that login truly can't
 work there (Convex's Slack, which Okta signs out of the personal profile), add --open-profile to open
 that profile's window, and say why in your reply. --profile agent is the agents' own browser (Helium, else
 Chrome), with its own sign-ins, started when first asked for; fill only works there. It runs with no window, so
 nothing in it can be shown or handed to the user. It's for looking things up. A job that needs a sign-in, or a
-step from the user, goes in the main profile from the start.
+step from the user, goes in the main profile from the start. With none set, ask the user which profile to use.
 
 On Linux there's no screen and none of the user's Chrome: the agents' browser is the only one (used without
 --profile), signed out, and profiles, handoff, focus, fill, main-profile, agent-only and agent-window say so.
@@ -314,9 +319,12 @@ if (refused) {
 } else if (cmd === 'main-profile') {
   // A file, like agent-only, so it holds whether or not the service is running.
   const want = pos[0]?.trim();
-  if (want) fs.mkdirSync(HOME, { recursive: true }), fs.writeFileSync(MAIN_PROFILE_FILE, `${want}\n`);
+  // none leaves an empty file, so the service doesn't put back one from before.
+  if (want) fs.mkdirSync(HOME, { recursive: true }), fs.writeFileSync(MAIN_PROFILE_FILE, want.toLowerCase() === 'none' ? '' : `${want}\n`);
   const main = mainProfile();
-  console.log(`main profile: ${main}${fs.existsSync(MAIN_PROFILE_FILE) ? '' : ' (the default)'}. Other profiles' windows open only with --open-profile`);
+  console.log(main
+    ? `main profile: ${main}. Other profiles' windows open only with --open-profile`
+    : "main profile: none set, so agents use their own browser unless a command names a profile with --profile. Set the one you keep open with browserbear main-profile <email>");
 } else if (cmd === 'agent-window') {
   const want = pos[0];
   if (want === 'on') fs.mkdirSync(HOME, { recursive: true }), fs.writeFileSync(AGENT_WINDOW_FILE, `turned on ${new Date().toISOString()}\n`);
