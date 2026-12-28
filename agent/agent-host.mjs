@@ -331,6 +331,7 @@ async function ensureChrome() {
     url = null;
   }
   windowless = wantWindowless;
+  const firstEver = !fs.existsSync(path.join(PROFILE, 'Default'));
   log('starting', APP, windowless ? 'windowless' : 'with windows');
   let started = null;
   if (windowless) started = await startWindowless();
@@ -341,6 +342,10 @@ async function ensureChrome() {
     url = await browserWsUrl();
   }
   if (!url) throw new Error(`the agents' browser (${BROWSER_NAME}) didn't start${started ? whyNoStart(fs.readFileSync(PRINTED, 'utf8')) : ''}`);
+  // Helium sets up its ad blocker the first time a profile starts, and a page
+  // opened meanwhile can be dropped or hang (npmjs.com, 28 Dec 2026). Later
+  // starts are fine, so it's a wait once per machine.
+  if (firstEver && BROWSER_NAME === 'Helium') await sleep(4000);
   return url;
 }
 
@@ -606,10 +611,24 @@ async function goTo(tab, url, enableTimeoutMs) {
   const session = await sessionFor(tab, enableTimeoutMs);
   tab.status = 'loading';
   tab.loadError = undefined;
-  const r = await browserCall('Page.navigate', { url }, session, 40_000);
+  const go = () => browserCall('Page.navigate', { url }, session, 40_000);
+  // Aborted is how a download ends too, and fine then. A new tab still blank
+  // afterwards went nowhere, though, and open said it had opened (npmjs.com, in
+  // a Helium just started for the first time, 28 Dec 2026). One more try, and
+  // then it's an error.
+  const nowhere = async (r) => r.errorText === 'net::ERR_ABORTED' && r.isDownload === false
+    && (await browserCall('Runtime.evaluate', { expression: 'location.href', returnByValue: true }, session)).result.value === 'about:blank';
+  let r = await go();
+  let stuck = await nowhere(r);
+  if (stuck) {
+    await sleep(1000);
+    tab.status = 'loading';
+    r = await go();
+    stuck = await nowhere(r);
+  }
   if (r.errorText) {
     tab.status = 'complete';
-    if (r.errorText !== 'net::ERR_ABORTED') tab.loadError = r.errorText;
+    if (stuck || r.errorText !== 'net::ERR_ABORTED') tab.loadError = r.errorText;
     return tab;
   }
   // A URL that only downloads never finishes loading a page.

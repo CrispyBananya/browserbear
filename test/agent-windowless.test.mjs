@@ -67,6 +67,27 @@ test('it has no window, and a site sees an ordinary Chrome', { skip }, async (t)
   assert.equal(await js('JSON.stringify(clicks)'), '[true]');
 });
 
+// Helium dropped npmjs.com when it was the first page after a start, and open
+// said it had opened a blank tab. An empty 204 answer is dropped the same way.
+test('a page dropped on the way is tried again, and one that never comes is an error', { skip }, async (t) => {
+  let asked = 0;
+  const server = http.createServer((req, res) => {
+    if (req.url === '/file') return res.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': 'attachment; filename="a.zip"' }).end('zip');
+    if (req.url === '/never' || (req.url === '/late' && ++asked === 1)) return res.writeHead(204).end();
+    res.setHeader('content-type', 'text/html');
+    res.end(PAGE);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => server.close());
+  const url = `http://localhost:${server.address().port}`;
+  const b = await startAgentBear(t);
+  assert.match(await b.browserbear('open', `${url}/late`, '--profile', 'agent'), /button "Go"/);
+  assert.equal(asked, 2);
+  await assert.rejects(b.browserbear('open', `${url}/never`, '--profile', 'agent'), (e) => (assert.match(e.stdout + e.stderr, /the page didn't load \(net::ERR_ABORTED\): tab \d+ is still blank/), true));
+  // A download leaves its tab blank too, and that's no error.
+  await b.browserbear('open', `${url}/file`, '--profile', 'agent');
+});
+
 test("what needs a window is refused, saying what to do; a still and a shot aren't", { skip: macOnly || skip }, async (t) => {
   const { url } = await site(t);
   const b = await startAgentBear(t, undefined, { THREADBEAR_THREAD_ID: 'thread-one' });

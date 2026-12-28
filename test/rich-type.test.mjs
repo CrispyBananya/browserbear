@@ -46,7 +46,7 @@ decor.addEventListener('beforeinput', (e) => {
   e.preventDefault();
   if (e.data?.length > 1) { decor.querySelector('.badge')?.remove(); decor.insertAdjacentHTML('beforeend', '<span class="badge">!</span>'); }
 });
-decor.addEventListener('keydown', (e) => { if (e.key.length === 1 && !e.metaKey) { decorText += e.key; decor.innerHTML = '<p>' + decorText + '</p>'; } });
+decor.addEventListener('keydown', (e) => { if (e.key.length === 1 && !e.metaKey && !e.ctrlKey) { decorText += e.key; decor.innerHTML = '<p>' + decorText + '</p>'; } });
 window.reset = () => { model.late = model.twice = slowText = decorText = ''; for (const el of [late, twice, fickle, other, slow, decor]) draw(el, ''); };
 </script>`;
 

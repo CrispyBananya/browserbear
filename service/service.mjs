@@ -871,6 +871,7 @@ async function showFrame(tabId, frame) {
 // What went wrong loading a tab's page, if anything, as the extension saw it.
 function loadFailure(tab) {
   if (!tab?.loadError) return null;
+  if (tab.url === 'about:blank') return `the page didn't load (${tab.loadError}): tab ${tab.tabId} is still blank`;
   const host = hostOf(tab.url);
   const what = /ERR_CERT/.test(tab.loadError) ? `certificate error on ${host}` : `${host} didn't load`;
   return `${what} (${tab.loadError}): tab ${tab.tabId} is on Chrome's error page`;
