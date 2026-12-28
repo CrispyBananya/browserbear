@@ -25,8 +25,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { MAC, argsOf, programOf, runningScript } from '../service/platform.mjs';
 import { AGENT_START_ERROR, HOME, SOCKET, agentWindowWanted, line, serviceLink } from '../service/wire.mjs';
 
 export const DIR = path.join(HOME, 'agent');
@@ -41,11 +42,14 @@ const HEIGHT = 900;
 // passkey entitlement for browsers, so Touch ID passkeys work. That entitlement
 // belongs to Helium's own signature, so it's always launched as shipped, never
 // re-signed or bundled. It updates itself. Without it, Google Chrome.
-// BROWSERBEAR_AGENT_APP picks another (a path to an .app).
+// On Linux it's Google Chrome, else Chromium. BROWSERBEAR_AGENT_APP picks
+// another (a path to an .app, or to a program).
 const APP_DIRS = ['/Applications', path.join(os.homedir(), 'Applications')];
+const onPath = (name) => (process.env.PATH || '/usr/local/bin:/usr/bin:/bin').split(':').map((dir) => path.join(dir, name)).find((f) => path.isAbsolute(f) && fs.existsSync(f));
 function agentApp() {
   const want = process.env.BROWSERBEAR_AGENT_APP;
   if (want) return want;
+  if (!MAC) return onPath('google-chrome-stable') || onPath('google-chrome') || onPath('chromium') || 'google-chrome-stable';
   for (const dir of APP_DIRS) {
     const helium = path.join(dir, 'Helium.app');
     if (fs.existsSync(helium)) return helium;
@@ -53,7 +57,8 @@ function agentApp() {
   return 'Google Chrome';
 }
 export const APP = agentApp();
-export const BROWSER_NAME = path.basename(APP).replace(/\.app$/, '');
+const LINUX_NAMES = { 'google-chrome-stable': 'Google Chrome', 'google-chrome': 'Google Chrome', chromium: 'Chromium' };
+export const BROWSER_NAME = LINUX_NAMES[path.basename(APP)] || path.basename(APP).replace(/\.app$/, '');
 // A folder per browser: Helium can't read Chrome's saved sign-ins (each keeps
 // its cookie key in its own Keychain item), and a profile shouldn't be passed
 // between two browsers. Google Chrome keeps the folder it always had.
@@ -62,6 +67,7 @@ const PROFILE = path.join(DIR, BROWSER_NAME === 'Google Chrome' ? 'chrome-profil
 // The program inside the .app, for starting it windowless: `open` would have
 // macOS treat it as an app, and one started this way has no Dock icon.
 function appExecutable() {
+  if (!MAC) return APP;
   const app = APP.includes('/') ? APP : APP_DIRS.map((dir) => path.join(dir, `${APP}.app`)).find((f) => fs.existsSync(f)) || `/Applications/${APP}.app`;
   if (!app.endsWith('.app')) return app;
   const dir = path.join(app, 'Contents', 'MacOS');
@@ -87,6 +93,10 @@ const CHROME_FLAGS = [
   '--disable-renderer-backgrounding',
   '--disable-background-timer-throttling',
 ];
+// Linux Chrome asks the desktop's keyring for its cookie key, and with no
+// desktop to answer it waited 25 s, holding up the first page (Ubuntu 24.04,
+// 28 Dec 2026). It's signed out there, so its own plain store will do.
+if (!MAC) CHROME_FLAGS.push('--password-store=basic');
 const HEADLESS = '--headless=new';
 // A screen a little bigger than the pages: left alone it's 800x600, smaller
 // than the 1280x900 window a page is told it's in.
@@ -109,13 +119,6 @@ async function browserWsUrl() {
   return r?.ok ? (await r.json()).webSocketDebuggerUrl : null;
 }
 
-const psOf = (pid, what) => {
-  try {
-    return execFileSync('/bin/ps', ['-ww', '-o', `${what}=`, '-p', String(pid)]).toString().trim();
-  } catch {
-    return '';
-  }
-};
 const hasArg = (args, arg) => ` ${args} `.includes(` ${arg} `);
 
 // The program on the debugging port, from its process list: /json/version says
@@ -131,7 +134,7 @@ async function runningApp(url) {
     });
     const pid = info?.result?.processInfo?.find((p) => p.type === 'browser')?.id;
     if (!pid) return { sock, path: null };
-    return { sock, pid, path: psOf(pid, 'comm') || null, args: psOf(pid, 'args') };
+    return { sock, pid, path: programOf(pid) || null, args: argsOf(pid) };
   } catch {
     sock.close();
     return { sock: null, path: null };
@@ -144,7 +147,12 @@ async function runningApp(url) {
 // out (Helium 156 to 157 on 11 Nov 2026, with Page.enable timing out on each
 // open). Chrome would say "relaunch to update"; nobody sees that here, so this
 // compares the version running with the one now on disk.
-function versionOnDisk(exe) {
+async function versionOnDisk(exe) {
+  // Linux Chrome has no folder to read it from, but says it in 40 ms.
+  if (!MAC) {
+    const said = await new Promise((resolve) => execFile(APP, ['--version'], { env: BROWSER_ENV, timeout: 5_000 }, (e, out) => resolve(out || '')));
+    return /\d+(?:\.\d+){3}/.exec(said)?.[0] ?? null;
+  }
   const app = exe?.match(/^(.*?\.app)\//)?.[1] || (APP.includes('/') ? APP : `/Applications/${APP}.app`);
   try {
     const frameworks = path.join(app, 'Contents', 'Frameworks');
@@ -158,9 +166,12 @@ async function runningVersion() {
   const r = await fetch(`http://127.0.0.1:${PORT}/json/version`).catch(() => null);
   return r?.ok ? (await r.json()).Browser?.split('/')[1] ?? null : null;
 }
+// Not on Linux: Chrome there starts pages from a copy of itself it made at the
+// start, so agents' pages aren't closed for an update, only when none are open.
+const UPDATE_BREAKS_PAGES = MAC;
 let browserExe = null;
 async function updatedUnderneath() {
-  const [running, disk] = [await runningVersion(), versionOnDisk(browserExe)];
+  const [running, disk] = [await runningVersion(), await versionOnDisk(browserExe)];
   return running && disk && running !== disk ? { running, disk } : null;
 }
 
@@ -172,7 +183,7 @@ async function updatedUnderneath() {
 // between hands over to the old one and exits.
 async function closeBrowser(askToClose, pid) {
   // The whole value, up to the next switch: not ${PROFILE}-something else.
-  const ours = pid && hasArg(psOf(pid, 'args'), `--user-data-dir=${PROFILE}`);
+  const ours = pid && hasArg(argsOf(pid), `--user-data-dir=${PROFILE}`);
   const there = () => {
     try {
       return process.kill(pid, 0);
@@ -196,16 +207,23 @@ async function closeBrowser(askToClose, pid) {
   }
 }
 
-const isOurApp = (exe) => !exe || (APP.includes('/') ? exe.startsWith(`${APP}/`) : exe.includes(`/${APP}.app/`));
+// On Linux the program that runs isn't the one that's started (a script in
+// /usr/bin starts it), so ours is the one on our profile folder.
+const isOurApp = (exe, args) => (!MAC ? hasArg(args, `--user-data-dir=${PROFILE}`) : !exe || (APP.includes('/') ? exe.startsWith(`${APP}/`) : exe.includes(`/${APP}.app/`)));
 
 // The browser is started with these and no more of this process's environment,
 // which can hold an agent's keys. (`open` never passed any of it on.)
 const BROWSER_ENV = Object.fromEntries(
-  Object.entries(process.env).filter(([k]) => /^(HOME|PATH|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_\w+|TZ)$/.test(k)),
+  Object.entries(process.env).filter(([k]) => /^(HOME|PATH|USER|LOGNAME|SHELL|TMPDIR|LANG|LC_\w+|TZ|XDG_\w+|DBUS_SESSION_BUS_ADDRESS|CHROME_DEVEL_SANDBOX)$/.test(k)),
 );
 
 // What went wrong when it wouldn't start, in words, from what it printed.
 function whyNoStart(printed) {
+  // Never started without it: the sandbox is what keeps a bad page in its tab.
+  if (/no usable sandbox|setuid sandbox|suid sandbox/i.test(printed)) {
+    return `: its sandbox can't start on this machine, and BrowserBear won't run it without one. Install Google Chrome from Google's own package (it sets up what the sandbox needs), or let this program use user namespaces (kernel.unprivileged_userns_clone, or an AppArmor profile on Ubuntu 23.10 and newer)`;
+  }
+  if (/running as root without --no-sandbox/i.test(printed)) return ": its sandbox can't start as root, and BrowserBear won't run it without one. Run BrowserBear as an ordinary user";
   const last = printed.trim().split('\n').pop().slice(0, 300);
   return last ? `: ${last}` : '';
 }
@@ -217,7 +235,7 @@ function whyNoStart(printed) {
 // throwaway copy with an empty profile says it first, once per version.
 const USER_AGENT = path.join(DIR, 'user-agent.json');
 async function plainUserAgent(exe) {
-  const version = versionOnDisk(exe);
+  const version = await versionOnDisk(exe);
   try {
     const kept = JSON.parse(fs.readFileSync(USER_AGENT, 'utf8'));
     if (version && kept.version === version && kept.exe === exe) return kept.userAgent;
@@ -257,6 +275,7 @@ async function plainUserAgent(exe) {
 const PRINTED = path.join(DIR, 'browser.log');
 async function startWindowless() {
   const exe = appExecutable();
+  if (!fs.existsSync(exe)) throw new Error(`the agents' browser isn't installed (no ${exe}). ${MAC ? 'Install Helium (helium.computer) or Google Chrome' : 'Install Google Chrome from https://www.google.com/chrome/, or Chromium'}, or set BROWSERBEAR_AGENT_APP to the path of another`);
   const userAgent = await plainUserAgent(exe);
   const out = fs.openSync(PRINTED, 'w', 0o600);
   const child = spawn(exe, [...CHROME_FLAGS, ...WINDOWLESS_FLAGS, `--user-agent=${userAgent}`, ...EXTRA_FLAGS], { detached: true, stdio: ['ignore', 'ignore', out], env: BROWSER_ENV });
@@ -286,8 +305,13 @@ async function ensureChrome() {
     // would carry on in it under Helium's name.
     const { sock, pid, path: exe, args } = await runningApp(url);
     browserExe = exe;
-    const ours = isOurApp(exe);
-    const stale = ours && (await updatedUnderneath());
+    const ours = isOurApp(exe, args || '');
+    // Not closed: here it's somebody else's, with their pages in it.
+    if (!ours && !MAC) {
+      sock?.close();
+      throw new Error(`something else (${exe || 'a browser'}) is on the agents' browser's port ${PORT}; set BROWSERBEAR_AGENT_PORT to a free one`);
+    }
+    const stale = ours && UPDATE_BREAKS_PAGES && (await updatedUnderneath());
     // Ours, but with windows when it should have none, or the other way round:
     // the one that was running when that changed.
     const running = args ? hasArg(args, HEADLESS) : wantWindowless;
@@ -688,7 +712,7 @@ const ops = {
   async open({ url, thread }) {
     // Or it should have windows now and hasn't, or the other way round: not
     // while pages are open, as agents may be working in them (reload does then).
-    if ((await updatedUnderneath()) || (!known.size && windowless === agentWindowWanted())) await restartBrowser();
+    if (((UPDATE_BREAKS_PAGES || !known.size) && (await updatedUnderneath())) || (!known.size && windowless === agentWindowWanted())) await restartBrowser();
     let tab;
     for (let attempt = 0; ; attempt++) {
       const { targetId } = await newPage();
@@ -939,14 +963,8 @@ function connectService() {
 // pid file, which hosts from before this didn't write. The one that started
 // this (reload's handover) doesn't count.
 function otherHost() {
-  const me = fileURLToPath(import.meta.url);
-  // Node running this very file, not an editor that has it open.
-  const running = new RegExp(`^(?:.*/)?node\\s+${me.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
   try {
-    for (const row of execFileSync('/bin/ps', ['-axwwo', 'pid=,args=']).toString().split('\n')) {
-      const [, pid, args] = /^\s*(\d+)\s+(.*)$/.exec(row) || [];
-      if (pid && Number(pid) !== process.pid && Number(pid) !== process.ppid && running.test(args.trim())) return Number(pid);
-    }
+    return runningScript(fileURLToPath(import.meta.url)).find((pid) => pid !== process.pid && pid !== process.ppid) ?? null;
   } catch {}
   return null;
 }

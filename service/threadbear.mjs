@@ -6,7 +6,8 @@ import path from 'node:path';
 export function tbPath() {
   if ('BROWSERBEAR_TB' in process.env) return process.env.BROWSERBEAR_TB || null;
   const current = path.join(os.homedir(), 'Library', 'Application Support', 'Threadbear', 'runner', 'current', 'bin', 'tb');
-  return fs.existsSync(current) ? current : null;
+  // On a Linux runner it can also be only on the PATH's usual place.
+  return [current, path.join(os.homedir(), '.local', 'bin', 'tb')].find((p) => fs.existsSync(p)) || null;
 }
 
 // Chrome starts the service without node on PATH. Use the service's Node for

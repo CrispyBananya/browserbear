@@ -6,8 +6,9 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
+import { MAC, homeFor } from './platform.mjs';
 
-export const HOME = process.env.BROWSERBEAR_HOME || path.join(os.homedir(), 'Library', 'Application Support', 'BrowserBear');
+export const HOME = homeFor({ homedir: os.homedir() });
 export const SOCKET = path.join(HOME, 'browserbear.sock');
 export const LOGS = path.join(HOME, 'logs');
 export const OUT = path.join(HOME, 'out'); // screenshots and page dumps
@@ -30,8 +31,10 @@ export function mainProfile() {
 // Whether the agents' browser has windows. It hasn't unless this file is there,
 // written by `browserbear agent-window on` (28 Dec 2026: a second browser on
 // the screen confused Mike). BROWSERBEAR_AGENT_WINDOW=1 or 0 overrides it.
+// Never on Linux, which has no screen to put them on.
 export const AGENT_WINDOW_FILE = path.join(HOME, 'agent-window');
 export function agentWindowWanted() {
+  if (!MAC) return false;
   const env = process.env.BROWSERBEAR_AGENT_WINDOW;
   return env ? env !== '0' : fs.existsSync(AGENT_WINDOW_FILE);
 }

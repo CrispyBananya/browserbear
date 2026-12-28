@@ -56,15 +56,15 @@ export async function startBear(t, onOp, extraEnv = {}, { instance = 'inst-1', e
   });
 
   // The host starts the service; wait for the profile to show up.
-  let profiles = '';
-  for (let i = 0; i < 40 && !profiles.includes('●'); i++) {
-    await new Promise((r) => setTimeout(r, 150));
-    profiles = await browserbear('profiles').catch(() => '');
-  }
+  // Asked of status, as profiles is refused on Linux.
+  for (let i = 0; i < 40 && !JSON.parse(await browserbear('status').catch(() => '{}')).profiles?.length; i++) await new Promise((r) => setTimeout(r, 150));
+  const profiles = await browserbear('profiles').catch(() => '');
   return { browserbear, notices, profiles, home, env, fromExtension: reply };
 }
 
-export const CHROME = process.env.CHROME_PATH || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+export const CHROME = process.env.CHROME_PATH || (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/bin/google-chrome-stable');
+// For tests of the user's own Chrome, or of what only a Mac can be asked for.
+export const macOnly = process.platform !== 'darwin' && 'Mac only';
 // The same Chrome as BROWSERBEAR_AGENT_APP takes it: the .app it's in.
 export const AGENT_APP = CHROME.replace(/(\.app)\/.*$/, '$1');
 
@@ -73,7 +73,8 @@ export const AGENT_APP = CHROME.replace(/(\.app)\/.*$/, '$1');
 // Playwright Chromium) that pops a "wants to use Chromium Safe Storage" password
 // prompt on Mike's screen for every launch, while the launch sits waiting on it.
 // Playwright passes it too; the tests launch Chrome themselves, so they must.
-const NO_KEYCHAIN = '--use-mock-keychain';
+// Linux's own, a desktop keyring, holds up the first page 25 s where there's no desktop.
+const NO_KEYCHAIN = process.platform === 'darwin' ? '--use-mock-keychain' : '--password-store=basic';
 
 // A real headless Chrome, and a send(method, params, sessionId) for its CDP.
 export async function headlessChrome(t) {

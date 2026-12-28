@@ -4,7 +4,8 @@ Lets your local AI agents use your real Chrome: your profiles, your sign-ins, th
 you already have open. Any agent that can run a command can use it (Claude, Codex,
 anything else), and Threadbear will give its threads BrowserBear tools of their own.
 
-It's early: macOS and Chrome only, tested on Chrome 156. It was called Paws until 30 Oct 2026.
+It's early: macOS and Chrome only, tested on Chrome 156, plus the agents' own browser on
+Linux machines with no screen (see [On Linux](#on-linux)). It was called Paws until 30 Oct 2026.
 
 ## Why
 
@@ -194,8 +195,9 @@ it still takes `--load-extension`. It updates itself. 1Password's app doesn't co
 it; `browserbear fill` signs in from 1Password without that. It types into the page over
 the debugging port, so it doesn't need a window, and 1Password's own prompt asks you.
 
-Not yet: frames from other origins in `probe`. Any program on this Mac can reach
-the debugging port, even one running as another user (BrowserBear's socket is open only
+Known limits: frames from other origins in `probe` aren't covered yet. The debugging port is
+open to this machine only (127.0.0.1), but any program on it, Mac or Linux, can reach it,
+even one running as another user (BrowserBear's socket is open only
 to yours), so only sign this browser in to what you'd let your agents use.
 
 ## Threadbear's Browser panel
@@ -255,6 +257,46 @@ The extension opens a setup page when it's first added, and again whenever you
 click its toolbar button. It checks the Mac side, the name agents will use for that
 profile, and file access, and each row turns green by itself once it's done.
 `browserbear profiles` shows which profiles are connected.
+
+### On Linux
+
+A Linux machine with no screen (a cloud runner, say) has no Chrome of yours to use, so
+there BrowserBear is just the agents' own browser: windowless, signed out, and with the
+same commands. `--profile` can be left out. You need Node 22 or newer, and Google Chrome
+from [Google's own package](https://www.google.com/chrome/), which needs root once:
+
+```sh
+curl -fLO https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+sudo apt-get install ./google-chrome-stable_current_amd64.deb
+```
+
+BrowserBear itself needs no root:
+
+```sh
+git clone https://github.com/mikecann/browserbear.git
+cd browserbear
+./scripts/install.sh     # just `browserbear` in ~/.local/bin, with this node pinned
+browserbear open https://example.com
+```
+
+- It looks for `google-chrome-stable`, `google-chrome`, then `chromium` on the PATH;
+  `BROWSERBEAR_AGENT_APP=/path/to/program` picks another. Tested with Google Chrome 159 on
+  Ubuntu 24.04, not with Chromium. Ubuntu's `chromium` is a snap, and snaps can't open
+  hidden folders in your home, so it probably needs `BROWSERBEAR_HOME` set to a folder that
+  isn't hidden.
+- Its files are in `$XDG_STATE_HOME/browserbear`, or `~/.local/state/browserbear`
+  (`BROWSERBEAR_HOME` overrides both).
+- Chrome's sandbox stays on. Where it can't start (as root, in many containers, or for a
+  copy of Chrome Ubuntu doesn't know), `open` fails and says so rather than run without it.
+- What needs you or your Chrome (`profiles`, `handoff`, `focus`, `fill`, `main-profile`,
+  `agent-only`, `agent-window`, and Threadbear's Browser panel) refuses and says the job
+  needs your Mac.
+- Text shortcuts are Control's (`key Control+a`); `Meta+a`, `c`, `x`, `v` and `z` stand
+  for them, so what an agent learnt on a Mac works.
+- When Chrome is updated on disk, it's restarted the next time a page is opened with none
+  open. On a Mac that happens at once, as pages there stop loading.
+- Some sites refuse a data-centre address whatever the browser: 13 of 20 everyday sites
+  loaded from Hetzner, against 18 from home (28 Dec 2026).
 
 ## Use
 
@@ -378,6 +420,10 @@ npm test
 
 The end-to-end test plays the extension over native messaging to the real host, which
 starts the real service, which the real CLI talks to. No Chrome needed.
+
+On Linux run the ones for the agents' browser, which use the Chrome installed there:
+`node --test test/linux.test.mjs test/agent-windowless.test.mjs test/agent-start.test.mjs`.
+Many of the others play a Chrome of the user's, so they only mean something on a Mac.
 
 The `*-props.test.mjs` files are random tests: each tries a few hundred generated cases
 (wire framing cut at every point, snapshot diffs, handoff waits, calls racing timeouts

@@ -4,13 +4,18 @@
 // agent rarely needs a separate look.
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { HOME, SOCKET, line, lineReader, MAIN_PROFILE_FILE, DEFAULT_MAIN_PROFILE, mainProfile, AGENT_WINDOW_FILE, agentWindowWanted } from './service/wire.mjs';
+import { HOME, OUT, SOCKET, line, lineReader, MAIN_PROFILE_FILE, DEFAULT_MAIN_PROFILE, mainProfile, AGENT_WINDOW_FILE, agentWindowWanted } from './service/wire.mjs';
+import { needsMac } from './service/platform.mjs';
 import { createHandoffWatch } from './service/handoff-wait.mjs';
 import { parse, argsFor, flagError } from './service/cli-args.mjs';
+
+// ~ for the user's folder, as they'd write it.
+const DOWNLOADS = path.join(OUT, 'downloads').replace(new RegExp(`^${os.homedir().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=/)`), '~');
 
 const USAGE = `browserbear: let agents use your real Chrome profiles
 
@@ -43,7 +48,8 @@ const USAGE = `browserbear: let agents use your real Chrome profiles
                                                 changes inserted text (a mask adding its own letters) gets it
                                                 again as real key presses, if the field was empty
   browserbear key <tab> <key>                   Enter, Escape, Tab, Home, End, F1-F12, Meta+a, Shift+Enter (a line
-                                                break), ... A name it doesn't know is an error, never typed
+                                                break), ... A name it doesn't know is an error, never typed.
+                                                On Linux Meta+a, c, x, v and z press Control instead
   browserbear goto <tab> <url>
   browserbear read <tab>                        the page's text
   browserbear shot <tab> [file]                 screenshot, prints the PNG path
@@ -53,7 +59,7 @@ const USAGE = `browserbear: let agents use your real Chrome profiles
                                                 ("Choose files"); snap lists hidden inputs as file-input
   browserbear download <tab> <url> [filename] [--to <dir|file>]
                                                 fetches with the tab's sign-in and saves it under BrowserBear's
-                                                folder (~/Library/Application Support/BrowserBear/out/downloads),
+                                                folder (${DOWNLOADS}),
                                                 never ~/Downloads, which macOS keeps agents out of. --to moves it
                                                 somewhere of yours. Prints the path, size and type: a sign-in
                                                 page saved as text/html means the link needed more than the cookies
@@ -130,7 +136,11 @@ sign-in, open it in the main profile and hand it over (handoff --wait). Only whe
 work there (Convex's Slack, which Okta signs out of the personal profile), add --open-profile to open
 that profile's window, and say why in your reply. --profile agent is the agents' own browser (Helium, else
 Chrome), with its own sign-ins, started when first asked for; fill only works there. It runs with no window, so
-nothing in it can be shown or handed to the user. It's for looking things up. A job that needs a sign-in, or a step from the user, goes in the main profile from the start.
+nothing in it can be shown or handed to the user. It's for looking things up. A job that needs a sign-in, or a
+step from the user, goes in the main profile from the start.
+
+On Linux there's no screen and none of the user's Chrome: the agents' browser is the only one (used without
+--profile), signed out, and profiles, handoff, focus, fill, main-profile, agent-only and agent-window say so.
 
 A flag's value goes after it or after =: --profile Work, --profile=Work. After a lone --, everything is
 text, flags too: browserbear type 12 e3 -- --not-a-flag`;
@@ -165,6 +175,8 @@ function request(msg, { attempt = 0 } = {}) {
         // exits by itself if another one won the race.
         if (attempt === 0) {
           const service = path.join(path.dirname(fileURLToPath(import.meta.url)), 'service', 'service.mjs');
+          // The installer makes it on a Mac; on Linux this is the first to need it.
+          fs.mkdirSync(HOME, { recursive: true, mode: 0o700 });
           spawn(process.execPath, [service], { detached: true, stdio: 'ignore', cwd: HOME }).unref();
         }
         setTimeout(() => request(msg, { attempt: attempt + 1 }).then(resolve, reject), 250);
@@ -295,7 +307,11 @@ const openedId = (text) => /^opened tab (\d+)/.exec(text)?.[1];
 // A switch file the service checks on every command, so it works whether or
 // not the service is running (Mike's agent-only trial, 6 Nov 2026).
 const AGENT_ONLY = path.join(HOME, 'agent-only');
-if (cmd === 'main-profile') {
+const refused = needsMac(cmd);
+if (refused) {
+  console.error(`browserbear: ${refused.message}`);
+  process.exitCode = 1;
+} else if (cmd === 'main-profile') {
   // A file, like agent-only, so it holds whether or not the service is running.
   const want = pos[0]?.trim();
   if (want) fs.mkdirSync(HOME, { recursive: true }), fs.writeFileSync(MAIN_PROFILE_FILE, `${want}\n`);

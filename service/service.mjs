@@ -5,13 +5,14 @@
 //
 // The page logic lives here rather than in the extension, so changing how
 // snapshots or clicks work never needs a new extension release.
-import { execFileSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AGENT_START_ERROR, HOME, LOGS, OUT, SOCKET, line, lineReader, mainProfile } from './wire.mjs';
+import { MAC, needsMac, runningScript } from './platform.mjs';
 import { createMarks } from './marks.mjs';
 import { domainOf, looksLikeEmail, menuProfiles, openByEmail, openByMenu } from './chrome.mjs';
 import { RefMap, compact, cut, diff, sameApartFromFocus } from './snapshot.mjs';
@@ -107,6 +108,7 @@ let nextId = Date.now() * 1000;
 // 31 Oct, even for a service Chrome started), and extensions can only learn a
 // profile's email, so then the email is the only name a profile has.
 function chromeProfiles() {
+  if (!MAC && !process.env.BROWSERBEAR_CHROME_LOCAL_STATE) return null; // no Chrome of the user's
   try {
     const cache = JSON.parse(fs.readFileSync(LOCAL_STATE, 'utf8')).profile?.info_cache || {};
     return Object.entries(cache).map(([dir, p]) => ({ dir, name: p.name, email: p.user_name || null }));
@@ -266,6 +268,7 @@ async function findProfile(want, { open = false } = {}) {
   };
   let hit = find();
   if (hit) return hit;
+  if (!MAC) throw new Error(`there's no profile "${want}" on this machine: it has no screen and none of the user's Chrome, only the agents' browser, which is used without --profile (or with --profile agent). A job that needs the user's own profile has to be done on their Mac`);
   const known = chromeProfiles();
   learnFromChrome(known);
   if ((hit = find())) return hit;
@@ -353,8 +356,7 @@ const AGENT_HOST = process.env.BROWSERBEAR_AGENT_HOST || path.join(path.dirname(
 // it. Then there's nothing to wait for, as there is on first use.
 function agentHostGone() {
   try {
-    const running = new RegExp(`^(?:.*/)?node\\s+${AGENT_HOST.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
-    return !execFileSync('/bin/ps', ['-axwwo', 'args=']).toString().split('\n').some((args) => running.test(args.trim()));
+    return !runningScript(AGENT_HOST).length;
   } catch {
     return false; // can't tell, so wait as before
   }
@@ -370,7 +372,8 @@ function startAgentChrome() {
     for (let i = 0; i < 600 && !profiles.has(AGENT_INSTANCE); i++) {
       await sleep(100);
       // It says why it gave up, so the agent needn't wait or go looking.
-      if (fs.existsSync(AGENT_START_ERROR)) throw new Error(fs.readFileSync(AGENT_START_ERROR, 'utf8'));
+      const failed = fs.existsSync(AGENT_START_ERROR) && fs.readFileSync(AGENT_START_ERROR, 'utf8');
+      if (failed) throw new Error(failed);
     }
     if (!profiles.has(AGENT_INSTANCE)) throw new Error("the agent's Chrome didn't start; see agent/host.log in BrowserBear's folder");
   })().finally(() => {
@@ -2404,6 +2407,8 @@ const KEYS = {
 // Names people write for the keys above, so "Esc" doesn't type "Esc".
 const KEY_ALIASES = { Esc: 'Escape', Return: 'Enter', Del: 'Delete', Up: 'ArrowUp', Down: 'ArrowDown', Left: 'ArrowLeft', Right: 'ArrowRight', Cmd: 'Meta', Command: 'Meta', Ctrl: 'Control', Option: 'Alt', Opt: 'Alt' };
 const MODS = { Alt: 1, Control: 2, Meta: 4, Shift: 8 };
+// What selects everything in a field: Linux Chrome does nothing with Meta+a.
+const SELECT_ALL = MAC ? 'Meta+a' : 'Control+a';
 // On macOS, Cmd+A and friends sent over CDP don't reach the editor as
 // shortcuts (tested on X's composer, 29 Oct); Chrome wants the editing
 // command named alongside the key.
@@ -2428,6 +2433,8 @@ async function pressKey(tabId, combo) {
   // "+" on its own, or as the last key ("Shift++"), is the plus key.
   const parts = combo.endsWith('++') || combo === '+' ? [...combo.slice(0, -2).split('+').filter(Boolean), '+'] : combo.split('+');
   const named = parts.map((p) => KEY_ALIASES[p] || p);
+  // Agents write the Mac's shortcuts, which on Linux are Control's.
+  if (!MAC && MAC_COMMANDS[named.join('+')]) named[0] = 'Control';
   const key = named.pop();
   const badMod = named.find((p) => !MODS[p]);
   if (badMod) throw new Error(`key: ${JSON.stringify(badMod)} in ${JSON.stringify(combo)} isn't a modifier; use Alt, Control, Meta or Shift`);
@@ -2443,7 +2450,7 @@ async function pressKey(tabId, combo) {
   // keypress or beforeinput (insertLineBreak), so Slate editors like Discord's never
   // saw a line break (2 Nov).
   const text = !modifiers || (modifiers === MODS.Shift && key === 'Enter') ? k.text : undefined;
-  const commands = MAC_COMMANDS[[...named, key].join('+')] ? [MAC_COMMANDS[[...named, key].join('+')]] : undefined;
+  const commands = MAC && MAC_COMMANDS[[...named, key].join('+')] ? [MAC_COMMANDS[[...named, key].join('+')]] : undefined;
   // The editing command and the text only work on a full keyDown; rawKeyDown ignores them.
   const type = modifiers && !commands && !text ? 'rawKeyDown' : 'keyDown';
   await cdp(tabId, 'Input.dispatchKeyEvent', { ...ev, type, text, commands });
@@ -2746,7 +2753,7 @@ async function typeChecked(tabId, node, text) {
     if (node) await clickNode(tabId, node);
     const gone = () => new Error(`type went wrong on tab ${tabId}: the page changed ${JSON.stringify(text)} into ${before.secret ? 'something else' : JSON.stringify(mangled)}, and focus left the field while it was being cleared or typed again as keys, so nothing more was typed or submitted. snap to see what it holds, and try browserbear key one character at a time`);
     if (!(await hasFocus(tabId, field))) throw gone();
-    await pressKey(tabId, 'Meta+a');
+    await pressKey(tabId, SELECT_ALL);
     if (!(await hasFocus(tabId, field))) throw gone();
     await pressKey(tabId, 'Backspace');
     await settle();
@@ -2939,7 +2946,7 @@ async function replaceText(tabId, node, text) {
     if (read && took(read)) return '';
   }
   if (node) await clickNode(tabId, node);
-  await pressKey(tabId, 'Meta+a');
+  await pressKey(tabId, SELECT_ALL);
   await pressKey(tabId, 'Backspace');
   await settle();
   const cleared = await onField(tabId, node, READ_FIELD);
@@ -2955,7 +2962,7 @@ async function replaceText(tabId, node, text) {
     const astray = () => new Error(`--replace went wrong on tab ${tabId}: the page changed the inserted text into ${shown(read)}, and focus left the field while it was being cleared or typed again as keys, so nothing more was typed or submitted. snap to see what it holds, and try browserbear key one character at a time`);
     if (field && !(await hasFocus(tabId, field))) throw astray();
     if (read.value !== cleared?.value) {
-      await pressKey(tabId, 'Meta+a');
+      await pressKey(tabId, SELECT_ALL);
       if (field && !(await hasFocus(tabId, field))) throw astray();
       await pressKey(tabId, 'Backspace');
       await settle();
@@ -3156,6 +3163,7 @@ async function handoffHint(tabId) {
   const signIn = await evaluate(tabId, SIGN_IN).catch(() => false);
   const main = signIn && tabOwner.get(tabId) === AGENT_INSTANCE && ownChrome();
   if (main) return `\n(this looks like a sign-in page. The user doesn't sign in here, in the agents' browser: open the page with --profile "${main}", their own Chrome, where they may be signed in already)`;
+  if (signIn && !MAC) return '\n(this looks like a sign-in page. Nobody can sign in on this machine, which has no screen: a job that needs it has to be done on the user\'s Mac)';
   if (signIn && profiles.get(tabOwner.get(tabId))?.windowless) return `\n(this looks like a sign-in page, and the agents' browser has no window to show the user, so they can't sign in here. If the job needs it, browserbear handoff ${tabId} says what they can do instead)`;
   return signIn
     ? `\n(this looks like a sign-in page, in a window the user may not be looking at. If they have to sign in: browserbear handoff ${tabId} --wait)`
@@ -3764,7 +3772,7 @@ const commands = {
     const p = await ownerOf(tab);
     if (p.windowless) {
       const own = ownChrome();
-      throw new Error(`tab ${tab} is in the agents' browser, which runs with no window, so there's nothing to bring forward. Nothing needs it: real clicks work there as it is, and browserbear shot ${tab} takes a picture. ${own ? `For the user to see or do something, open the page in their own Chrome with --profile "${own}" and run browserbear handoff <the new tab> --wait` : `For the user to see it, they can give the agents' browser windows: ${GIVE_WINDOWS}`}`);
+      throw new Error(`tab ${tab} is in the agents' browser, which runs with no window, so there's nothing to bring forward. Nothing needs it: real clicks work there as it is, and browserbear shot ${tab} takes a picture. ${!MAC ? "For the user to see or do something, use BrowserBear on their Mac: this machine has no screen" : own ? `For the user to see or do something, open the page in their own Chrome with --profile "${own}" and run browserbear handoff <the new tab> --wait` : `For the user to see it, they can give the agents' browser windows: ${GIVE_WINDOWS}`}`);
     }
     await call(p, 'show', { tabId: tab });
     if (!bearTabs.has(tab)) return `tab ${tab} is at the front of its window`;
@@ -3780,14 +3788,14 @@ const commands = {
   // you don't get a second tab of the same page).
   // With `wait` the CLI goes on to watch it, through handoffLook.
   async handoff({ tab, thread, wait, agentBrowser }) {
-    const own = agentBrowser ? null : ownChrome();
+    // With no window there's nothing to give them, --agent-browser or not.
+    const own = agentBrowser && !profiles.get(AGENT_INSTANCE)?.windowless ? null : ownChrome();
     const tabId = typeof tab === 'number' ? tab : await agentTabFor(tab, !!own);
     const p = await ownerOf(tabId);
     if (own && p.instance === AGENT_INSTANCE) {
       const at = await call(p, 'tabs').then((tabs) => tabs.find((t) => t.tabId === tabId)?.url, () => null);
       throw notInAgentBrowser(tabId, at || '<the page>', own, p.windowless);
     }
-    // --agent-browser or not: with no window there's nothing to give them.
     if (p.windowless) throw noWindowToHandOver(tabId);
     // Before it's marked: a handoff or claim left from before a restart would
     // otherwise look as fresh as this one. A link's tab found by an agent
@@ -4169,6 +4177,8 @@ const PUT_FIELD = `function (value, allowed) {
 // on his Mac before it goes to anyone else, so it's off unless the file is
 // there: `browserbear agent-only on|off`.
 
+// Commands that open or look for a tab, so need a browser to do it in.
+const PICKS_BROWSER = new Set(['open', 'tabs', 'claim']);
 const PROFILE_CMDS = new Set(['open', 'tabs', 'claim', 'reload']);
 function agentOnlyRefusal(what) {
   return new Error(
@@ -4218,6 +4228,8 @@ async function onClientMessage(conn, msg) {
   };
   busy++;
   try {
+    const refused = needsMac(msg.cmd);
+    if (refused) throw refused;
     // The Browser panel's own commands; ones it no longer sends tell an old
     // Threadbear to update.
     if (!fn && /^panel[A-Z]/.test(msg.cmd)) {
@@ -4229,6 +4241,8 @@ async function onClientMessage(conn, msg) {
     args = { ...(msg.args || {}), thread: msg.thread };
     // Left as text when it isn't a number: handoff also takes a URL.
     if (/^\d+$/.test(String(args.tab))) args.tab = Number(args.tab);
+    // On Linux the agents' browser is the only one.
+    if (!MAC && PICKS_BROWSER.has(msg.cmd)) args.profile ||= 'agent';
     // reload with no profile only reloads the extension where it's running.
     if (agentOnlyOn() && !['status', 'profiles'].includes(msg.cmd) && !(msg.cmd === 'reload' && !args.profile)) await keepToAgentChrome(msg.cmd, args);
     let owner = null;

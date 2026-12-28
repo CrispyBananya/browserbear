@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
-import { AGENT_APP, CHROME, root, startAgentBear, startBear } from './harness.mjs';
+import { AGENT_APP, CHROME, macOnly, root, startAgentBear, startBear } from './harness.mjs';
 
 const skip = !fs.existsSync(CHROME) && 'no Chrome';
 const MAC = process.platform === 'darwin';
@@ -67,7 +67,7 @@ test('it has no window, and a site sees an ordinary Chrome', { skip }, async (t)
   assert.equal(await js('JSON.stringify(clicks)'), '[true]');
 });
 
-test("what needs a window is refused, saying what to do; a still and a shot aren't", { skip }, async (t) => {
+test("what needs a window is refused, saying what to do; a still and a shot aren't", { skip: macOnly || skip }, async (t) => {
   const { url } = await site(t);
   const b = await startAgentBear(t, undefined, { THREADBEAR_THREAD_ID: 'thread-one' });
   const tab = Number(await b.browserbear('open', url, '--profile', 'agent', '--id'));
@@ -95,7 +95,7 @@ test("what needs a window is refused, saying what to do; a still and a shot aren
   const theirs = (e) => (assert.match(e.stderr, /their own Chrome.*--profile "me@example\.com".*browserbear agent-window on/s), assert.doesNotMatch(e.stderr, /--agent-browser/), true);
   await assert.rejects(b.browserbear('handoff', String(tab)), theirs);
   await fails(b.browserbear('show', String(tab)), /open the page in their own Chrome with --profile "me@example\.com"/);
-  await fails(b.browserbear('handoff', String(tab), '--agent-browser'), /can't be handed to the user/);
+  await assert.rejects(b.browserbear('handoff', String(tab), '--agent-browser'), theirs);
   // Refused, so it's still the agent's to work in and close.
   assert.equal(b.tabsFile().tabs.find((x) => x.tabId === tab).handoffs, 0);
   assert.match(await b.browserbear('close', String(tab)), /closed tab/);
@@ -114,7 +114,7 @@ test('one left running with windows is restarted without, keeping its pages, ids
   const b = await startAgentBear(t);
   const profile = b.agentFile('chrome-profile');
   fs.mkdirSync(profile, { recursive: true });
-  const old = spawn(CHROME, ['--headless', '--use-mock-keychain', `--user-data-dir=${profile}`, `--remote-debugging-port=${b.port}`, '--no-first-run', '--no-startup-window'], { stdio: 'ignore' });
+  const old = spawn(CHROME, ['--headless', '--use-mock-keychain', '--password-store=basic', `--user-data-dir=${profile}`, `--remote-debugging-port=${b.port}`, '--no-first-run', '--no-startup-window'], { stdio: 'ignore' });
   const oldGone = new Promise((r) => old.once('exit', (code, signal) => r({ code, signal })));
   let page = null;
   for (let i = 0; i < 100 && !page; i++) {
@@ -166,7 +166,7 @@ test("a browser that won't start says why, at once", async (t) => {
   assert.ok(Date.now() - at < 15_000, `took ${Date.now() - at} ms`);
 });
 
-test('agent-window is off unless turned on, and the environment overrides it', { skip: !MAC && 'no windows here' }, async (t) => {
+test('agent-window is off unless turned on, and the environment overrides it', { skip: macOnly }, async (t) => {
   const { browserbear, home, env } = await startBear(t, ({ op }) => (op === 'tabs' ? [] : true), { BROWSERBEAR_AGENT_APP: AGENT_APP, BROWSERBEAR_AGENT_WINDOW: '' });
   const given = (value) => execFileSync(process.execPath, [path.join(root, 'cli.mjs'), 'agent-window'], { env: { ...env, BROWSERBEAR_AGENT_WINDOW: value } }).toString();
   assert.match(await browserbear('agent-window'), /^agent-window is off: the agents' browser runs with no window$/);

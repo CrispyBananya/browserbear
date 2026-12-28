@@ -2,6 +2,8 @@
 # Registers the BrowserBear native host with Chrome (for every profile at once: hosts
 # are per Chrome install, not per profile) and puts `browserbear` on your PATH.
 # The extension itself is loaded per profile; see the README.
+# On Linux there's no Chrome of the user's to connect to, only the agents' own
+# browser, so it's just the command. Nothing here needs root.
 set -eu
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 home="$HOME/Library/Application Support/BrowserBear"
@@ -10,6 +12,21 @@ node=$(command -v node || true)
 if [ -z "$node" ] || [ "$("$node" -p 'process.versions.node.split(".")[0]')" -lt 22 ]; then
   echo "BrowserBear needs Node 22 or newer (https://nodejs.org), and node on your PATH." >&2
   exit 1
+fi
+if [ "$(uname -s)" != Darwin ]; then
+  mkdir -p "$HOME/.local/bin"
+  # Not a link to cli.mjs: node may only be on this shell's PATH (nvm), so pin it.
+  rm -f "$HOME/.local/bin/browserbear"
+  cat > "$HOME/.local/bin/browserbear" <<EOF
+#!/bin/sh
+exec "$node" "$root/cli.mjs" "\$@"
+EOF
+  chmod 755 "$HOME/.local/bin/browserbear"
+  echo "Installed: ~/.local/bin/browserbear"
+  case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) echo "~/.local/bin isn't on your PATH, so add it to use \`browserbear\`: echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.profile" ;; esac
+  command -v google-chrome-stable >/dev/null || command -v google-chrome >/dev/null || command -v chromium >/dev/null ||
+    echo "There's no Google Chrome or Chromium yet. Installing one needs root, once: https://www.google.com/chrome/ (or set BROWSERBEAR_AGENT_APP to the path of one you have)."
+  exit 0
 fi
 # Two ids may talk to the host: the Chrome Web Store build, and an unpacked
 # checkout (its id comes from the "key" in the manifest, so it's the same
