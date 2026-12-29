@@ -100,7 +100,6 @@ test('one that is drawn is captured as before, whoever has the screen', { skip }
   const b = await away(t, AWAY, { drawn: true });
   await b.browserbear('shot', '7');
   assert.ok(b.asked.includes('Page.captureScreenshot'));
-  assert.ok(!b.asked.includes('Page.captureSnapshot'));
 });
 
 test('on screen, nothing extra is asked of the page', async (t) => {

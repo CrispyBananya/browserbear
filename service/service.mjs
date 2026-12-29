@@ -1480,18 +1480,31 @@ async function drawn(tabId) {
 // say (a JS dialog, a stuck script) isn't drawn either way.
 const draws = (tabId) => evaluate(tabId, DRAWS).then((yes) => yes === true, (e) => (unlessCutOff(e), false));
 
-// A picture of a saved copy of the page, taken in the agents' browser: that
-// has no window to be drawn on a screen, so it doesn't matter whose it is.
-async function pictureOfCopy(tabId) {
+// A shot of a tab in the user's Chrome while another user has the Mac's screen:
+// a picture of a saved copy of it, taken in the agents' browser, which has no
+// window to be drawn on a screen, so it doesn't matter whose that is. Chrome
+// can be slow to answer then, seconds for each thing asked on a busy Mac (29 Dec 2026), so what
+// can be asked at once is, and whether the page is drawn after all is found
+// out alongside rather than first.
+async function shotOffScreen(tabId) {
   const why = "another user has this Mac's screen, so Chrome isn't drawing its pages, and";
-  const own = (await ownerOf(tabId)).instance === AGENT_INSTANCE;
   const agent = await findProfile('agent');
   if (!agent.windowless) throw new Error(`${why} the agents' browser has windows too (agent-window is on), so there's no way to picture tab ${tabId} until this user is back on screen. snap and read work`);
-  if (own) return { data: (await cdp(tabId, 'Page.captureScreenshot', { format: 'png' })).data };
-  const left = await (await isolatedIn(tabId))(LEFT_OUT);
-  const { data: copy } = await cdp(tabId, 'Page.captureSnapshot', { format: 'mhtml' });
+  const drawn = draws(tabId);
+  const copy = Promise.all([isolatedIn(tabId).then((run) => run(LEFT_OUT)), cdp(tabId, 'Page.captureSnapshot', { format: 'mhtml' })]).then(([left, { data }]) => ({ left, copy: data }));
+  // Sometimes Chrome does draw then, and a real shot beats a copy. Yes comes
+  // within a frame or two, so a copy that's ready waits that long for it; no
+  // takes a second or more. A copy that failed doesn't matter if it's yes.
+  const saved = await copy.then(
+    async (c) => ((await Promise.race([drawn, sleep(250)])) ? null : c),
+    async (e) => {
+      if (await drawn) return null;
+      throw e;
+    },
+  );
+  if (!saved) return cdp(tabId, 'Page.captureScreenshot', { format: 'png' });
   try {
-    const { data, missing } = await call(agent, 'picture', { copy, left }, 45_000);
+    const { data, missing } = await call(agent, 'picture', saved, 45_000);
     return { data, note: copyNote(missing) };
   } catch (e) {
     e.message = `${why} picturing a copy of tab ${tabId} didn't work: ${e.message}. snap and read work`;
@@ -3719,10 +3732,13 @@ const commands = {
   async shot(args) {
     const { tab } = args;
     let { file } = args;
-    await wake(tab);
     let data;
-    if (onScreen() || (await draws(tab))) ({ data } = await cdp(tab, 'Page.captureScreenshot', { format: 'png' }));
-    else ({ data, note: args.shotNote } = await pictureOfCopy(tab));
+    // The agents' browser draws whoever is on screen, unless it has windows.
+    // onClientMessage has just woken the page, so off screen it isn't asked again.
+    if (onScreen() || (await ownerOf(tab)).windowless) {
+      await wake(tab);
+      ({ data } = await cdp(tab, 'Page.captureScreenshot', { format: 'png' }));
+    } else ({ data, note: args.shotNote } = await shotOffScreen(tab));
     file ||= path.join(OUT, `tab-${tab}-${Date.now()}.png`);
     fs.writeFileSync(file, Buffer.from(data, 'base64'), { mode: 0o600 });
     return file;

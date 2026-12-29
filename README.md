@@ -215,10 +215,10 @@ to yours), so only sign this browser in to what you'd let your agents use.
 ## When someone else has the Mac's screen
 
 With fast user switching, or at the login window, macOS shows another user's session and
-Chrome stops drawing yours. Your agents carry on: opening pages, clicking, typing and
+Chrome usually stops drawing yours. Your agents carry on: opening pages, clicking, typing and
 reading all work, and so do screenshots in the agents' browser, which has no window.
-In your own Chrome a screenshot used to wait 20 s for a frame that never came. Now `shot`
-saves a copy of the page from your tab and pictures that in the agents' browser, and says so
+In your own Chrome a screenshot used to wait 20 s for a frame that never came. Now, unless
+Chrome is still drawing the page, `shot` saves a copy of the page from your tab and pictures that in the agents' browser, and says so
 on stderr. The copy is kept in memory only, runs no scripts and can't reach the network, and
 passwords go into it as dots. It's what the page looked like: what's typed in fields, charts
 drawn on a canvas and scroll positions are carried over. What differs: animations are where
