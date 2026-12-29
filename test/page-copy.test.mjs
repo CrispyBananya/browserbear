@@ -116,6 +116,24 @@ test('on screen, nothing extra is asked of the page', async (t) => {
   assert.ok(!methods.includes('DRAWS'));
 });
 
+test('a tab is pictured once at a time, and one that fails holds nothing up', async (t) => {
+  let now = 0, most = 0, asked = 0;
+  const { browserbear } = await startBear(t, async ({ op, args }) => {
+    if (op === 'tabs') return [7, 8].map((tabId) => ({ tabId, url: 'https://a.example/', title: 'A', active: true, agent: true }));
+    if (op !== 'cdp') return true;
+    if (args.method !== 'Page.captureScreenshot') return { result: { value: 'visible' } };
+    most = Math.max(most, ++now);
+    const first = !asked++;
+    await new Promise((r) => setTimeout(r, 200));
+    now--;
+    if (first) throw new Error('no picture');
+    return { data: 'aGk=' };
+  });
+  const shots = await Promise.allSettled([1, 2, 3].map(() => browserbear('shot', '7')));
+  assert.equal(most, 1);
+  assert.deepEqual(shots.map((s) => s.status).sort(), ['fulfilled', 'fulfilled', 'rejected']);
+});
+
 test('whose screen it is, and what the note says is missing', () => {
   const uid = process.getuid();
   assert.equal(onScreen({ file: '/dev/null', mac: true, uid: 0 }), true);

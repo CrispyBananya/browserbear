@@ -396,7 +396,20 @@ const OPEN_WAIT_MS = Number(process.env.BROWSERBEAR_OPEN_WAIT_MS) || 20_000;
 const noBear = new Map(); // email or menu name -> when it was opened and nothing connected
 const NO_BEAR_MS = 10 * 60_000;
 
-const call = (profile, op, args, timeoutMs) => profile.calls.call(op, args, timeoutMs);
+// One picture of a tab at a time. Two at once (the panel's small still and an
+// agent's shot) leave Chrome with the still's scale: that shot and every one
+// after it has the page shrunk into a corner (29 Dec 2026).
+const picturing = new Map(); // "instance tab" -> the last one asked for, settled or not
+function call(profile, op, args, timeoutMs) {
+  const send = () => profile.calls.call(op, args, timeoutMs);
+  if (op !== 'still' && !(op === 'cdp' && args.method === 'Page.captureScreenshot')) return send();
+  const key = `${profile.instance} ${args.tabId}`;
+  const before = picturing.get(key);
+  const mine = before ? before.then(send) : send();
+  const settled = mine.then(() => {}, () => {}).then(() => picturing.get(key) === settled && picturing.delete(key));
+  picturing.set(key, settled);
+  return mine;
+}
 
 // A profile that may only be reconnecting, given up to RECONNECT_MS to come
 // back: every host drops for a moment when the service restarts (as it does
