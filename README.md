@@ -218,14 +218,21 @@ With fast user switching, or at the login window, macOS shows another user's ses
 Chrome usually stops drawing yours. Your agents carry on: opening pages, clicking, typing and
 reading all work, and so do screenshots in the agents' browser, which has no window.
 In your own Chrome a screenshot used to wait 20 s for a frame that never came. Now, unless
-Chrome is still drawing the page, `shot` saves a copy of the page from your tab and pictures that in the agents' browser, and says so
-on stderr. The copy is kept in memory only, runs no scripts and can't reach the network, and
-passwords go into it as dots. It's what the page looked like: what's typed in fields, charts
-drawn on a canvas and scroll positions are carried over. What differs: animations are where
-they stopped (a page that fades its content in may show it missing), web fonts Chrome doesn't
-save are plainer, and a canvas drawn with another site's images is blank. The panel's stills
-of your own Chrome's tabs wait until you're back. With `agent-window on` there's no browser
-that draws, so `shot` says that instead.
+Chrome is still drawing the page, `shot` saves a copy of the page from your tab and pictures
+that in the agents' browser, and says so on stderr. The copy is kept in memory only, runs no
+scripts and can't reach the network, and passwords go into it as dots.
+
+A saved copy leaves out what's typed in fields, charts drawn on a canvas and scroll
+positions, so `shot` puts those back, in the page and in frames from the same site. It can't
+always: a frame from another site shows as it first loaded, a canvas drawn with another
+site's images is blank, and if the copy's fields don't line up with the page's, none of what's
+typed there is shown. The note on stderr says which of these happened. Two more differences:
+animations are where they stopped (a page that fades its content in may show it missing), and
+web fonts Chrome doesn't save are plainer.
+
+The panel's stills of your own Chrome's tabs wait until you're back. With `agent-window on`
+the agents' browser has windows on your screen too, so it can't be relied on to draw the copy:
+`shot` says so instead of trying. `browserbear agent-window off` makes it work.
 
 ## Threadbear's Browser panel
 

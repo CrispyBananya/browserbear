@@ -26,56 +26,70 @@ export const DRAWS = `new Promise((resolve) => {
   setTimeout(() => resolve(false), 1000);
 })`;
 
-// Every element, into open shadow roots, in document order. In both pages, so
-// the nth visible field in one is the nth in the other.
+// Every element of one document, into open shadow roots, in document order. In
+// both pages, so the nth visible field in one is the nth in the other. frameIn
+// is the document in an iframe, or null for one from another site.
 const WALK = `
-  const all = [];
-  (function walk(root) { for (const el of root.querySelectorAll('*')) { all.push(el); if (el.shadowRoot) walk(el.shadowRoot); } })(document);
+  const allIn = (doc) => {
+    const all = [];
+    (function walk(root) { for (const el of root.querySelectorAll('*')) { all.push(el); if (el.shadowRoot) walk(el.shadowRoot); } })(doc);
+    return all;
+  };
+  const frameIn = (el) => { try { return el.contentDocument; } catch { return null; } };
   const seen = (el) => el.getClientRects().length > 0;
   const isField = (el) => /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
   const name = (el) => [el.tagName, el.id, el.getAttribute('class') || '', el.getAttribute('name') || '', el.getAttribute('type') || ''].join('|');`;
 
 // Runs in the user's page and changes nothing there. What a saved copy leaves
 // out: what's typed in fields, canvases, scroll positions inside the page, and
-// the styles of web components. A password's length only, never the password.
+// the styles of web components, in the page and in each frame from the same
+// site. A password's length only, never the password.
 export const LEFT_OUT = `(() => {${WALK}
-  const scrolled = (el) => el !== document.scrollingElement && (el.scrollTop || el.scrollLeft);
   let room = 20e6; // of canvas pictures
-  return {
-    width: innerWidth, height: innerHeight, scale: devicePixelRatio, x: scrollX, y: scrollY,
-    fields: all.filter((el) => isField(el) && seen(el)).map((el) => ({
-      name: name(el),
-      value: el.type === 'password' ? '\\u2022'.repeat(el.value.length) : el.type === 'file' ? '' : el.value,
-      checked: !!el.checked, mixed: !!el.indeterminate,
-      picked: el.tagName === 'SELECT' ? [...el.options].map((o) => o.selected) : null,
-    })),
-    scrolls: all.flatMap((el) => (scrolled(el) ? [{ name: name(el), nth: all.filter((o) => o.tagName === el.tagName && seen(o)).indexOf(el), top: el.scrollTop, left: el.scrollLeft }] : [])),
-    canvases: all.filter((el) => el.tagName === 'CANVAS').map((el) => {
-      const box = { name: name(el), width: el.offsetWidth, height: el.offsetHeight, display: getComputedStyle(el).display, data: null };
-      if (!seen(el) || !box.width || !box.height) return { ...box, hidden: true };
-      try {
-        const data = el.toDataURL();
-        if (data.length <= room) { room -= data.length; box.data = data; }
-      } catch {} // drawn with another site's picture, so it can't be read
-      return box;
-    }),
-    shadows: all.filter((el) => el.shadowRoot).map((el) => ({
-      name: name(el),
-      css: [...el.shadowRoot.styleSheets, ...el.shadowRoot.adoptedStyleSheets].map((s) => {
-        try { return [...s.cssRules].map((r) => r.cssText).join('\\n'); } catch { return ''; }
-      }).join('\\n'),
-    })),
+  const leftIn = (doc) => {
+    const all = allIn(doc), win = doc.defaultView;
+    const scrolled = (el) => el !== doc.scrollingElement && (el.scrollTop || el.scrollLeft);
+    return {
+      x: win.scrollX, y: win.scrollY,
+      fields: all.filter((el) => isField(el) && seen(el)).map((el) => ({
+        name: name(el),
+        value: el.type === 'password' ? '\\u2022'.repeat(el.value.length) : el.type === 'file' ? '' : el.value,
+        checked: !!el.checked, mixed: !!el.indeterminate,
+        picked: el.tagName === 'SELECT' ? [...el.options].map((o) => o.selected) : null,
+      })),
+      scrolls: all.flatMap((el) => (scrolled(el) ? [{ name: name(el), nth: all.filter((o) => o.tagName === el.tagName && seen(o)).indexOf(el), top: el.scrollTop, left: el.scrollLeft }] : [])),
+      canvases: all.filter((el) => el.tagName === 'CANVAS').map((el) => {
+        const box = { name: name(el), width: el.offsetWidth, height: el.offsetHeight, display: win.getComputedStyle(el).display, data: null };
+        if (!seen(el) || !box.width || !box.height) return { ...box, hidden: true };
+        try {
+          const data = el.toDataURL();
+          if (data.length <= room) { room -= data.length; box.data = data; }
+        } catch {} // drawn with another site's picture, so it can't be read
+        return box;
+      }),
+      shadows: all.filter((el) => el.shadowRoot).map((el) => ({
+        name: name(el),
+        css: [...el.shadowRoot.styleSheets, ...el.shadowRoot.adoptedStyleSheets].map((s) => {
+          try { return [...s.cssRules].map((r) => r.cssText).join('\\n'); } catch { return ''; }
+        }).join('\\n'),
+      })),
+      // Ones too small to see (trackers' and sign-in helpers') don't count.
+      frames: all.filter((el) => el.tagName === 'IFRAME' && seen(el) && el.offsetWidth > 9 && el.offsetHeight > 9).map((el) => {
+        const inside = frameIn(el);
+        return { name: name(el), left: inside?.defaultView ? leftIn(inside) : null };
+      }),
+    };
   };
+  return { width: innerWidth, height: innerHeight, scale: devicePixelRatio, ...leftIn(document) };
 })()`;
 
 // Runs in the copy. Puts those back and returns how many of each it couldn't,
 // for a note to the agent: a wrong picture is worse than a gap it knows about.
-export const putBack = (left) => `(() => {
-  const left = ${JSON.stringify(left).replace(/</g, '\\u003c')};
-  const missing = { fields: 0, canvases: 0, scrolls: 0 };
-  const list = () => {${WALK} return { all, seen, isField, name }; };
+export const putBack = (left) => `(() => {${WALK}
+  const missing = { fields: 0, canvases: 0, scrolls: 0, frames: 0 };
+  const waits = [];
   // In order, so ones the copy dropped (hidden ones) are stepped over.
-  const match = (wants, have, name) => {
+  const match = (wants, have) => {
     let i = 0;
     return wants.map((w) => {
       const at = have.findIndex((el, n) => n >= i && name(el) === w.name);
@@ -84,46 +98,52 @@ export const putBack = (left) => `(() => {
       return have[at];
     });
   };
-  let { all, seen, isField, name } = list();
-  for (const el of all) if (el.localName === 'browserbear-mark') el.remove();
-  match(left.shadows, all.filter((el) => el.shadowRoot), name).forEach((el, i) => {
-    if (!el || !left.shadows[i].css) return;
-    const style = document.createElement('style');
-    style.textContent = left.shadows[i].css;
-    el.shadowRoot.prepend(style);
-  });
-  // A page without scripts shows a canvas as empty text, so a picture goes in its place.
-  match(left.canvases, all.filter((el) => el.tagName === 'CANVAS'), name).forEach((el, i) => {
-    const c = left.canvases[i];
-    if (c.hidden) return;
-    if (!el || !c.data) missing.canvases++;
-    if (!el) return;
-    const img = document.createElement('img');
-    for (const a of el.attributes) if (!/^(width|height|src)$/i.test(a.name)) img.setAttribute(a.name, a.value);
-    if (c.data) img.src = c.data;
-    img.style.cssText += ';box-sizing:border-box;width:' + c.width + 'px;height:' + c.height + 'px;display:' + (c.display === 'inline' ? 'inline-block' : c.display);
-    el.replaceWith(img);
-  });
-  ({ all, seen, isField, name } = list());
-  const fields = all.filter((el) => isField(el) && seen(el));
-  const same = fields.length === left.fields.length && fields.every((el, i) => name(el) === left.fields[i].name);
-  if (!same) missing.fields = left.fields.filter((f) => f.value || f.checked).length;
-  else fields.forEach((el, i) => {
-    const f = left.fields[i];
-    if (f.picked) [...el.options].forEach((o, n) => { o.selected = !!f.picked[n]; });
-    else if (el.type === 'checkbox' || el.type === 'radio') { el.checked = f.checked; el.indeterminate = f.mixed; }
-    else if (el.type !== 'file') el.value = f.value;
-  });
-  for (const s of left.scrolls) {
-    const el = all.filter((o) => o.tagName === s.name.split('|')[0] && seen(o))[s.nth];
-    if (el && name(el) === s.name) el.scrollTo({ top: s.top, left: s.left, behavior: 'instant' });
-    else missing.scrolls++;
-  }
-  scrollTo({ top: left.y, left: left.x, behavior: 'instant' });
-  return Promise.race([
-    Promise.all([document.fonts.ready, ...[...document.images].map((i) => i.decode().catch(() => {}))]),
-    new Promise((r) => setTimeout(r, 3000)),
-  ]).then(() => missing);
+  const putIn = (doc, left) => {
+    let all = allIn(doc);
+    for (const el of all) if (el.localName === 'browserbear-mark') el.remove();
+    match(left.shadows, all.filter((el) => el.shadowRoot)).forEach((el, i) => {
+      if (!el || !left.shadows[i].css) return;
+      const style = doc.createElement('style');
+      style.textContent = left.shadows[i].css;
+      el.shadowRoot.prepend(style);
+    });
+    // A page without scripts shows a canvas as empty text, so a picture goes in its place.
+    match(left.canvases, all.filter((el) => el.tagName === 'CANVAS')).forEach((el, i) => {
+      const c = left.canvases[i];
+      if (c.hidden) return;
+      if (!el || !c.data) missing.canvases++;
+      if (!el) return;
+      const img = doc.createElement('img');
+      for (const a of el.attributes) if (!/^(width|height|src)$/i.test(a.name)) img.setAttribute(a.name, a.value);
+      if (c.data) img.src = c.data;
+      img.style.cssText += ';box-sizing:border-box;width:' + c.width + 'px;height:' + c.height + 'px;display:' + (c.display === 'inline' ? 'inline-block' : c.display);
+      el.replaceWith(img);
+    });
+    all = allIn(doc);
+    const fields = all.filter((el) => isField(el) && seen(el));
+    const same = fields.length === left.fields.length && fields.every((el, i) => name(el) === left.fields[i].name);
+    if (!same) missing.fields += left.fields.filter((f) => f.value || f.checked).length;
+    else fields.forEach((el, i) => {
+      const f = left.fields[i];
+      if (f.picked) [...el.options].forEach((o, n) => { o.selected = !!f.picked[n]; });
+      else if (el.type === 'checkbox' || el.type === 'radio') { el.checked = f.checked; el.indeterminate = f.mixed; }
+      else if (el.type !== 'file') el.value = f.value;
+    });
+    match(left.frames, all.filter((el) => el.tagName === 'IFRAME')).forEach((el, i) => {
+      const inside = left.frames[i].left && el && frameIn(el);
+      if (inside?.defaultView) putIn(inside, left.frames[i].left);
+      else missing.frames++;
+    });
+    for (const s of left.scrolls) {
+      const el = all.filter((o) => o.tagName === s.name.split('|')[0] && seen(o))[s.nth];
+      if (el && name(el) === s.name) el.scrollTo({ top: s.top, left: s.left, behavior: 'instant' });
+      else missing.scrolls++;
+    }
+    doc.defaultView.scrollTo({ top: left.y, left: left.x, behavior: 'instant' });
+    waits.push(doc.fonts.ready, ...[...doc.images].map((i) => i.decode().catch(() => {})));
+  };
+  putIn(document, ${JSON.stringify(left).replace(/</g, '\\u003c')});
+  return Promise.race([Promise.all(waits), new Promise((r) => setTimeout(r, 3000))]).then(() => missing);
 })()`;
 
 // Where the copy's page and the parts of it saved without an address are served.
@@ -171,6 +191,7 @@ export function copyNote(missing) {
     missing.canvases && `${missing.canvases} canvas${missing.canvases === 1 ? '' : 'es'} (charts, maps) left blank`,
     missing.fields && "what's typed in its fields is missing",
     missing.scrolls && 'parts that scroll by themselves may be at the top',
+    missing.frames && `what's typed, drawn or scrolled in ${missing.frames} embedded frame${missing.frames === 1 ? '' : 's'} (often another site's) may be missing`,
   ].filter(Boolean);
   return `(another user has this Mac's screen, so Chrome isn't drawing this page: that's a picture of a copy of it, with animations where they stopped and some fonts and icons plainer${gaps.length ? `, and ${gaps.join(', and ')}` : ''})`;
 }
