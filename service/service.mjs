@@ -18,6 +18,7 @@ import { domainOf, looksLikeEmail, menuProfiles, openByEmail, openByMenu } from 
 import { RefMap, compact, cut, diff, sameApartFromFocus } from './snapshot.mjs';
 import { createPanel } from './panel.mjs';
 import { createCalls } from './calls.mjs';
+import { DRAWS, LEFT_OUT, copyNote, onScreen } from './page-copy.mjs';
 import { allowedFor, loginsFor, pickLogin, secretsFor } from './onepassword.mjs';
 import { tbPath, showBrowserPanel } from './threadbear.mjs';
 
@@ -1473,6 +1474,29 @@ const DRAWN = `new Promise((resolve) => {
 
 async function drawn(tabId) {
   await evaluate(tabId, DRAWN).catch(unlessStuck);
+}
+
+// While another user has the Mac's screen, see page-copy.mjs. A page that can't
+// say (a JS dialog, a stuck script) isn't drawn either way.
+const draws = (tabId) => evaluate(tabId, DRAWS).then((yes) => yes === true, (e) => (unlessCutOff(e), false));
+
+// A picture of a saved copy of the page, taken in the agents' browser: that
+// has no window to be drawn on a screen, so it doesn't matter whose it is.
+async function pictureOfCopy(tabId) {
+  const why = "another user has this Mac's screen, so Chrome isn't drawing its pages, and";
+  const own = (await ownerOf(tabId)).instance === AGENT_INSTANCE;
+  const agent = await findProfile('agent');
+  if (!agent.windowless) throw new Error(`${why} the agents' browser has windows too (agent-window is on), so there's no way to picture tab ${tabId} until this user is back on screen. snap and read work`);
+  if (own) return { data: (await cdp(tabId, 'Page.captureScreenshot', { format: 'png' })).data };
+  const left = await (await isolatedIn(tabId))(LEFT_OUT);
+  const { data: copy } = await cdp(tabId, 'Page.captureSnapshot', { format: 'mhtml' });
+  try {
+    const { data, missing } = await call(agent, 'picture', { copy, left }, 45_000);
+    return { data, note: copyNote(missing) };
+  } catch (e) {
+    e.message = `${why} picturing a copy of tab ${tabId} didn't work: ${e.message}. snap and read work`;
+    throw e;
+  }
 }
 
 // Every iframe in the tab, by frame id: { session, parent, url, inProcess }.
@@ -3692,9 +3716,13 @@ const commands = {
     return `${text.slice(0, max)}\n… ${text.length - max} more characters in ${file}`;
   },
 
-  async shot({ tab, file }) {
+  async shot(args) {
+    const { tab } = args;
+    let { file } = args;
     await wake(tab);
-    const { data } = await cdp(tab, 'Page.captureScreenshot', { format: 'png' });
+    let data;
+    if (onScreen() || (await draws(tab))) ({ data } = await cdp(tab, 'Page.captureScreenshot', { format: 'png' }));
+    else ({ data, note: args.shotNote } = await pictureOfCopy(tab));
     file ||= path.join(OUT, `tab-${tab}-${Date.now()}.png`);
     fs.writeFileSync(file, Buffer.from(data, 'base64'), { mode: 0o600 });
     return file;
@@ -4331,7 +4359,7 @@ async function onClientMessage(conn, msg) {
     // (2 Dec 2026). handoff --wait watches without it.
     if (typeof args.tab === 'number' && handed.has(args.tab) && DEBUGS.has(msg.cmd) && owner?.p?.instance !== AGENT_INSTANCE) note = [note, handedNote(args.tab)].filter(Boolean).join('\nbrowserbear: ');
     const result = await fn(args).then((r) => ({ r }), (e) => ({ e }));
-    note = withCleared(note);
+    note = withCleared([note, args.shotNote].filter(Boolean).join('\nbrowserbear: ') || undefined);
     if (readsBack && fillCount.get(args.tab) !== fillsBefore) throw new Error(`${msg.cmd} in tab ${args.tab} ran while 1Password fill was signing in there, so what it read is withheld. Run it again`);
     await refuseIfFilled();
     if (result.e) throw result.e;
